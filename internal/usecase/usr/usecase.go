@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/rendau/spine/internal/constant"
 	sessionModel "github.com/rendau/spine/internal/domain/session/model"
 	"github.com/rendau/spine/internal/domain/usr/model"
 	"github.com/rendau/spine/internal/errs"
@@ -145,7 +146,7 @@ func (u *Usecase) List(ctx context.Context, pars *model.ListReq) ([]*model.Main,
 	if !u.sessionSvc.CtxIsAuthed(ctx) {
 		return nil, 0, errs.NotAuthorized
 	}
-	if err := util.RequirePageSize(pars.ListParams, 0); err != nil {
+	if err := util.RequirePageSize(pars.ListParams, constant.MaxPageSize); err != nil {
 		return nil, 0, err
 	}
 	items, tCount, err := u.svc.List(ctx, pars)
