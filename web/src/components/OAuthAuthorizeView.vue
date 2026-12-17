@@ -119,7 +119,7 @@ onMounted(async () => {
 
         <p style="margin: 0 0 18px; font-size: 12.5px; color: var(--text-muted); line-height: 1.5">
           После подтверждения браузер вернётся на <code class="mono">{{ info.redirect_host }}</code>.
-          Отключить приложение можно в любой момент в разделе «Пользователи».
+          Отключить приложение можно в любой момент в разделе «MCP».
         </p>
 
         <div style="display: flex; justify-content: flex-end; gap: 10px">

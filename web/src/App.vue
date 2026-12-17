@@ -2,20 +2,22 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { apiFetch, setUnauthorizedListener } from './api'
 import AuthView from './components/AuthView.vue'
+import McpView from './components/McpView.vue'
 import OAuthAuthorizeView from './components/OAuthAuthorizeView.vue'
+import RoutersView from './components/RoutersView.vue'
 import ServicesView from './components/ServicesView.vue'
 import TopologyView from './components/TopologyView.vue'
-import RoutersView from './components/RoutersView.vue'
 import UsersView from './components/UsersView.vue'
-import { type SnapshotVersionRep, type UsrMain, toNum } from './types'
+import { ApiError, type SnapshotVersionRep, type UsrMain, toNum } from './types'
 
-type PageKey = 'services' | 'topology' | 'routers' | 'users' | 'oauth-authorize'
+type PageKey = 'services' | 'topology' | 'routers' | 'users' | 'mcp' | 'oauth-authorize'
 
 function routeFromPathname(pathname: string): PageKey {
   if (pathname.startsWith('/oauth/authorize')) return 'oauth-authorize'
   if (pathname.startsWith('/topology')) return 'topology'
   if (pathname.startsWith('/routers')) return 'routers'
   if (pathname.startsWith('/users')) return 'users'
+  if (pathname.startsWith('/mcp')) return 'mcp'
   return 'services'
 }
 
@@ -25,6 +27,16 @@ const currentPage = ref<PageKey>(routeFromPathname(window.location.pathname))
 const snapshotVersion = ref(0)
 const snapshotHash = ref('')
 const spineDomain = ref('spine.internal')
+
+const userMenuRef = ref<HTMLElement | null>(null)
+const userMenuOpen = ref(false)
+
+const showProfileModal = ref(false)
+const profileName = ref('')
+const currentPassword = ref('')
+const newPassword = ref('')
+const profileSaving = ref(false)
+const profileErr = ref('')
 
 const toastMsg = ref('')
 let toastTimer: ReturnType<typeof setTimeout> | null = null
@@ -49,12 +61,33 @@ function onPopState() {
   currentPage.value = routeFromPathname(window.location.pathname)
 }
 
+function onDocMouseDown(ev: MouseEvent) {
+  if (!userMenuOpen.value) return
+  if (userMenuRef.value && !userMenuRef.value.contains(ev.target as Node)) {
+    userMenuOpen.value = false
+  }
+}
+
+function onDocKeyDown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape') {
+    userMenuOpen.value = false
+  }
+}
+
 async function refreshSnapshotMeta() {
   try {
     const snap = await apiFetch<SnapshotVersionRep>('/snapshot/version', {}, true)
     snapshotVersion.value = toNum(snap.version)
     snapshotHash.value = snap.hash || ''
     if (snap.spine_domain) spineDomain.value = snap.spine_domain
+  } catch {
+    // ignore
+  }
+}
+
+async function refreshProfile() {
+  try {
+    currentUser.value = await apiFetch<UsrMain>('/usr/profile', {}, true)
   } catch {
     // ignore
   }
@@ -73,7 +106,45 @@ async function checkSession() {
   }
 }
 
+function openProfileModal() {
+  userMenuOpen.value = false
+  profileName.value = currentUser.value?.name || ''
+  currentPassword.value = ''
+  newPassword.value = ''
+  profileErr.value = ''
+  showProfileModal.value = true
+}
+
+async function saveProfile() {
+  profileErr.value = ''
+  profileSaving.value = true
+  try {
+    const body: Record<string, unknown> = {
+      name: profileName.value.trim(),
+    }
+    if (newPassword.value) {
+      body.password = newPassword.value
+      body.current_password = currentPassword.value
+    }
+    await apiFetch('/usr/profile', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    })
+    currentPassword.value = ''
+    newPassword.value = ''
+    showProfileModal.value = false
+    showToast('Профиль обновлён')
+    await refreshProfile()
+  } catch (err) {
+    profileErr.value = err instanceof ApiError ? err.message : 'Ошибка обновления профиля'
+  } finally {
+    profileSaving.value = false
+  }
+}
+
 async function logout() {
+  userMenuOpen.value = false
+  showProfileModal.value = false
   try {
     await apiFetch('/usr/logout', { method: 'POST' }, true)
   } finally {
@@ -86,11 +157,15 @@ onMounted(() => {
     currentUser.value = null
   })
   window.addEventListener('popstate', onPopState)
+  document.addEventListener('mousedown', onDocMouseDown)
+  document.addEventListener('keydown', onDocKeyDown)
   void checkSession()
 })
 
 onUnmounted(() => {
   window.removeEventListener('popstate', onPopState)
+  document.removeEventListener('mousedown', onDocMouseDown)
+  document.removeEventListener('keydown', onDocKeyDown)
 })
 </script>
 
@@ -140,6 +215,13 @@ onUnmounted(() => {
           >
             Пользователи
           </button>
+          <button
+            v-if="currentUser.is_admin"
+            :class="['nav-tab', currentPage === 'mcp' ? 'active' : '']"
+            @click="navigate('mcp')"
+          >
+            MCP
+          </button>
         </nav>
       </div>
 
@@ -151,10 +233,34 @@ onUnmounted(() => {
           *.{{ spineDomain }}
         </span>
         <span style="color: var(--border-strong)">|</span>
-        <span style="font-size: 13px; color: var(--text-muted)">
-          {{ currentUser.name || currentUser.username }}
-        </span>
-        <button class="btn btn-sm" @click="logout">Выйти</button>
+
+        <div ref="userMenuRef" class="user-menu">
+          <button
+            type="button"
+            :class="['user-menu-btn', userMenuOpen ? 'open' : '']"
+            @click="userMenuOpen = !userMenuOpen"
+          >
+            <span>{{ currentUser.name || currentUser.username }}</span>
+            <span class="user-menu-caret">▾</span>
+          </button>
+
+          <div v-if="userMenuOpen" class="user-dropdown">
+            <div class="user-dropdown-header">
+              <div style="font-weight: 600; font-size: 13px">
+                {{ currentUser.name || currentUser.username }}
+              </div>
+              <div class="mono" style="color: var(--text-muted); font-size: 11.5px">
+                @{{ currentUser.username }}
+              </div>
+            </div>
+            <button type="button" class="user-dropdown-item" @click="openProfileModal">
+              Мой профиль
+            </button>
+            <button type="button" class="user-dropdown-item danger" @click="logout">
+              Выйти
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -172,9 +278,57 @@ onUnmounted(() => {
         v-else-if="currentPage === 'users'"
         :current-user="currentUser"
         @toast="showToast"
-        @profile-updated="checkSession"
+        @profile-updated="refreshProfile"
+      />
+      <McpView
+        v-else-if="currentPage === 'mcp'"
+        :current-user="currentUser"
+        @toast="showToast"
       />
     </main>
+
+    <div v-if="showProfileModal" class="modal-backdrop" @click.self="showProfileModal = false">
+      <div class="modal" style="max-width: 460px">
+        <h2 class="modal-title">
+          Мой профиль (<code class="mono">{{ currentUser.username }}</code>)
+        </h2>
+        <div v-if="profileErr" class="alert-error">{{ profileErr }}</div>
+        <form
+          style="display: flex; flex-direction: column; gap: 13px"
+          @submit.prevent="saveProfile"
+        >
+          <div class="form-field">
+            <label>Отображаемое имя</label>
+            <input v-model="profileName" class="input" type="text" />
+          </div>
+          <div class="form-field">
+            <label>Текущий пароль (для смены)</label>
+            <input
+              v-model="currentPassword"
+              class="input"
+              type="password"
+              autocomplete="current-password"
+            />
+          </div>
+          <div class="form-field">
+            <label>Новый пароль (мин. 6 символов)</label>
+            <input
+              v-model="newPassword"
+              class="input"
+              type="password"
+              minlength="6"
+              autocomplete="new-password"
+            />
+          </div>
+          <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px">
+            <button type="button" class="btn" @click="showProfileModal = false">Отмена</button>
+            <button type="submit" class="btn btn-primary" :disabled="profileSaving">
+              Сохранить
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <div v-if="toastMsg" class="toast">{{ toastMsg }}</div>
   </div>
