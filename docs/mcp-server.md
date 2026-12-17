@@ -1,6 +1,6 @@
 # Встроенный MCP-сервер Spine
 
-MCP-сервер (Model Context Protocol, streamable HTTP) встроен в процесс `spine-core` и работает на отдельном порту (`MCP_ENABLED=true`, `MCP_PORT`, по умолчанию `5060`).
+MCP-сервер (Model Context Protocol, stateless streamable HTTP — без in-memory сессий, устойчив к рестартам и нескольким репликам) встроен в процесс `spine-core` и работает на отдельном порту (`MCP_ENABLED=true`, `MCP_PORT`, по умолчанию `5060`).
 
 ## Аутентификация
 

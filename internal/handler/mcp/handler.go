@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -25,8 +24,6 @@ import (
 const (
 	serverVersion = "1.0.0"
 
-	sessionIdleTimeout = time.Hour
-
 	serverInstructions = `spine is an internal east-west ESB / service router for Kubernetes.
 Data-plane pods (spine-router) route HTTP/1.1 (:80) and gRPC / h2c (:5050) traffic by Host / :authority (<alias>.<spine_domain>, e.g. notifire.spine.internal), automatically identifying caller pods by source Pod IP and load-balancing round-robin across ready target Pod IPs via EndpointSlices.
 
@@ -44,6 +41,7 @@ Usage guidelines:
 
 type Handler struct {
 	sessionSvc *sessionService.Service
+	server     *mcpsdk.Server
 
 	apiKeyUc     *usecaseApiKey.Usecase
 	oauthUc      *usecaseOAuth.Usecase
@@ -64,7 +62,7 @@ func New(
 	routerUc *usecaseRouter.Usecase,
 	monitoringUc *usecaseMonitoring.Usecase,
 ) *Handler {
-	return &Handler{
+	h := &Handler{
 		sessionSvc:   sessionSvc,
 		apiKeyUc:     apiKeyUc,
 		oauthUc:      oauthUc,
@@ -74,24 +72,25 @@ func New(
 		routerUc:     routerUc,
 		monitoringUc: monitoringUc,
 	}
+	h.server = h.newServer()
+	return h
 }
 
 type ctxKeyT int
 
 const (
-	ctxKeyPrincipal ctxKeyT = iota
-	ctxKeyClientIP
+	ctxKeyClientIP ctxKeyT = iota
 )
 
 func (h *Handler) HTTPHandler() http.Handler {
 	streamable := mcpsdk.NewStreamableHTTPHandler(func(r *http.Request) *mcpsdk.Server {
-		principal, _ := r.Context().Value(ctxKeyPrincipal).(string)
-		if principal == "" {
+		if h.sessionSvc.FromContext(r.Context()) == nil {
 			return nil
 		}
-		return h.newSessionServer(principal)
+		return h.server
 	}, &mcpsdk.StreamableHTTPOptions{
-		SessionTimeout: sessionIdleTimeout,
+		Stateless: true,
+		Logger:    slog.Default(),
 	})
 
 	var oauth *oauthEndpoints
@@ -126,7 +125,7 @@ func (h *Handler) authMiddleware(next http.Handler, oauth *oauthEndpoints) http.
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), ctxKeyPrincipal, session.ApiKeyId)
+		ctx := h.sessionSvc.WithContext(r.Context(), session)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -161,12 +160,11 @@ func bearerToken(headerValue string) string {
 }
 
 type sessionServer struct {
-	h         *Handler
-	principal string
+	h *Handler
 }
 
-func (h *Handler) newSessionServer(principal string) *mcpsdk.Server {
-	s := &sessionServer{h: h, principal: principal}
+func (h *Handler) newServer() *mcpsdk.Server {
+	s := &sessionServer{h: h}
 
 	srv := mcpsdk.NewServer(&mcpsdk.Implementation{
 		Name:    "spine",
@@ -174,6 +172,7 @@ func (h *Handler) newSessionServer(principal string) *mcpsdk.Server {
 		Version: serverVersion,
 	}, &mcpsdk.ServerOptions{
 		Instructions: serverInstructions,
+		Logger:       slog.Default(),
 	})
 
 	s.registerTools(srv)
@@ -182,20 +181,21 @@ func (h *Handler) newSessionServer(principal string) *mcpsdk.Server {
 }
 
 func (s *sessionServer) toolCtx(ctx context.Context, req *mcpsdk.CallToolRequest) (context.Context, error) {
+	if session := s.h.sessionSvc.FromContext(ctx); session != nil {
+		return ctx, nil
+	}
+
 	credential := ""
 	if req != nil && req.Extra != nil && req.Extra.Header != nil {
 		credential = bearerToken(req.Extra.Header.Get("Authorization"))
 	}
 	if credential == "" {
-		return nil, errKeyMismatch
+		return nil, errKeyInvalid
 	}
 
 	session, err := s.h.authenticate(ctx, credential)
 	if err != nil {
 		return nil, errKeyInvalid
-	}
-	if session.ApiKeyId != s.principal {
-		return nil, errKeyMismatch
 	}
 
 	return s.h.sessionSvc.WithContext(ctx, session), nil

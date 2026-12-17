@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,19 +242,26 @@ func TestMcpOAuthAndApiKeyEndToEnd(t *testing.T) {
 	httpAdmin.Start()
 	defer httpAdmin.Close()
 
-	mcpHandler := handlerMcpP.New(
-		sessionSvc,
-		apiKeyUC,
-		oauthUC,
-		svcUC,
-		k8sSvcUC,
-		snapUC,
-		routerUC,
-		monUC,
-	)
+	buildMcpHTTPHandler := func() http.Handler {
+		return handlerMcpP.New(
+			sessionSvc,
+			apiKeyUC,
+			oauthUC,
+			svcUC,
+			k8sSvcUC,
+			snapUC,
+			routerUC,
+			monUC,
+		).HTTPHandler()
+	}
+	var currentMcpHandler atomic.Value
+	currentMcpHandler.Store(buildMcpHTTPHandler())
+
 	httpMcp := &httptest.Server{
 		Listener: mcpLis,
-		Config:   &http.Server{Handler: mcpHandler.HTTPHandler()},
+		Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			currentMcpHandler.Load().(http.Handler).ServeHTTP(w, r)
+		})},
 	}
 	httpMcp.Start()
 	defer httpMcp.Close()
@@ -488,6 +496,21 @@ func TestMcpOAuthAndApiKeyEndToEnd(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.False(t, delRes.IsError)
+
+	// Stateless: GET / возвращает 405 Method Not Allowed (без standalone SSE-потока),
+	// а пересоздание MCP HTTP-хендлера ("рестарт пода") не ломает уже открытый mcpSess.
+	sseGetReq, err := http.NewRequest(http.MethodGet, httpMcp.URL+"/", nil)
+	require.NoError(t, err)
+	sseGetResp, err := mcpHTTPClient.Do(sseGetReq)
+	require.NoError(t, err)
+	_ = sseGetResp.Body.Close()
+	require.Equal(t, http.StatusMethodNotAllowed, sseGetResp.StatusCode)
+
+	currentMcpHandler.Store(buildMcpHTTPHandler())
+	afterRestartRes, err := mcpSess.CallTool(ctx, &mcpsdk.CallToolParams{Name: "get_status"})
+	require.NoError(t, err)
+	require.False(t, afterRestartRes.IsError)
+	assert.Contains(t, afterRestartRes.Content[0].(*mcpsdk.TextContent).Text, `"active_services_count":1`)
 
 	// 8. Проверка API-ключа spk_...: работает на MCP-порту, отвергается на основном /api, отключается сразу при удалении
 	stCode, keyBody := doJSON(t, hc, http.MethodPost, httpAdmin.URL+"/api/api-key", map[string]any{"name": "ci-key"}, authCookie)

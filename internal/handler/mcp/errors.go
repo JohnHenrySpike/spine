@@ -9,8 +9,7 @@ import (
 )
 
 var (
-	errKeyMismatch = errors.New("the api key or token of this call differs from the one the MCP session was opened with")
-	errKeyInvalid  = errors.New("the api key or token is not valid anymore")
+	errKeyInvalid = errors.New("the api key or token is not valid anymore")
 )
 
 func toolErr(err error) error {
