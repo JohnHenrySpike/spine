@@ -1,7 +1,25 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../api'
 import { ApiError, type UsrMain, toNum } from '../types'
+
+// Без похожих символов (0/O, 1/l/I) и спецсимволов, которые мессенджеры трактуют как разметку (*, _).
+const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+
+function generatePassword(length = 16): string {
+  const limit = 256 - (256 % PASSWORD_ALPHABET.length)
+  const bytes = new Uint8Array(length * 2)
+  let result = ''
+  while (result.length < length) {
+    crypto.getRandomValues(bytes)
+    for (const byte of bytes) {
+      if (byte < limit && result.length < length) {
+        result += PASSWORD_ALPHABET[byte % PASSWORD_ALPHABET.length]
+      }
+    }
+  }
+  return result
+}
 
 const props = defineProps<{
   currentUser: UsrMain
@@ -20,10 +38,21 @@ const editingUser = ref<UsrMain | null>(null)
 const uName = ref('')
 const uUsername = ref('')
 const uPassword = ref('')
+const passwordRevealed = ref(false)
 const uIsAdmin = ref(true)
 const uActive = ref(true)
 const uSaving = ref(false)
 const uErr = ref('')
+const fallbackCredentials = ref('')
+
+watch(uPassword, (v) => {
+  if (!v) passwordRevealed.value = false
+})
+
+const submitLabel = computed(() => {
+  const action = editingUser.value ? 'Сохранить' : 'Создать'
+  return uPassword.value ? `${action} и скопировать` : action
+})
 
 async function loadUsers() {
   loading.value = true
@@ -42,6 +71,7 @@ function openCreateUser() {
   uName.value = ''
   uUsername.value = ''
   uPassword.value = ''
+  passwordRevealed.value = false
   uIsAdmin.value = true
   uActive.value = true
   uErr.value = ''
@@ -53,43 +83,81 @@ function openEditUser(u: UsrMain) {
   uName.value = u.name
   uUsername.value = u.username
   uPassword.value = ''
+  passwordRevealed.value = false
   uIsAdmin.value = u.is_admin
   uActive.value = u.active
   uErr.value = ''
   showUserModal.value = true
 }
 
+function fillGeneratedPassword() {
+  uPassword.value = generatePassword()
+  passwordRevealed.value = true
+}
+
+async function copyCredentials(username: string, password: string, savedMsg: string) {
+  const text = [window.location.origin, `Логин: ${username}`, `Пароль: ${password}`].join('\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    emit('toast', `${savedMsg} · ссылка, логин и пароль скопированы`)
+  } catch {
+    emit('toast', savedMsg)
+    // Форма уже закрыта, а сохранённый пароль обратно не прочитать — показываем для ручного копирования.
+    fallbackCredentials.value = text
+  }
+}
+
+async function copyFallbackCredentials() {
+  if (!fallbackCredentials.value) return
+  try {
+    await navigator.clipboard.writeText(fallbackCredentials.value)
+    fallbackCredentials.value = ''
+    emit('toast', 'Ссылка, логин и пароль скопированы')
+  } catch {
+    emit('toast', 'Буфер обмена недоступен — скопируйте текст вручную')
+  }
+}
+
 async function saveUser() {
   uErr.value = ''
   uSaving.value = true
   try {
+    const username = uUsername.value.trim()
+    const password = uPassword.value
     const body: Record<string, unknown> = {
       name: uName.value.trim(),
-      username: uUsername.value.trim(),
+      username,
       is_admin: uIsAdmin.value,
       active: uActive.value,
     }
-    if (uPassword.value) {
-      body.password = uPassword.value
+    if (password) {
+      body.password = password
     }
 
-    const editedSelf =
-      editingUser.value !== null && toNum(editingUser.value.id) === toNum(props.currentUser.id)
+    const isEdit = editingUser.value !== null
+    const editedSelf = isEdit && toNum(editingUser.value!.id) === toNum(props.currentUser.id)
 
     if (editingUser.value) {
       await apiFetch(`/usr/${toNum(editingUser.value.id)}`, {
         method: 'PUT',
         body: JSON.stringify(body),
       })
-      emit('toast', 'Пользователь обновлён')
     } else {
       await apiFetch('/usr', {
         method: 'POST',
         body: JSON.stringify(body),
       })
-      emit('toast', 'Пользователь создан')
     }
+
+    const savedMsg = isEdit ? 'Пользователь обновлён' : 'Пользователь создан'
     showUserModal.value = false
+
+    if (password) {
+      await copyCredentials(username, password, savedMsg)
+    } else {
+      emit('toast', savedMsg)
+    }
+
     await loadUsers()
     if (editedSelf) {
       emit('profileUpdated')
@@ -176,8 +244,12 @@ onMounted(() => {
       </div>
     </div>
 
-    <div v-if="showUserModal" class="modal-backdrop" @click.self="showUserModal = false">
-      <div class="modal" style="max-width: 460px">
+    <div
+      v-if="showUserModal"
+      class="modal-backdrop"
+      @click.self="!uSaving && (showUserModal = false)"
+    >
+      <div class="modal" style="max-width: 480px">
         <h2 class="modal-title">
           {{ editingUser ? `Пользователь ${editingUser.username}` : 'Новый пользователь' }}
         </h2>
@@ -185,23 +257,97 @@ onMounted(() => {
         <form style="display: flex; flex-direction: column; gap: 13px" @submit.prevent="saveUser">
           <div class="form-field">
             <label>Логин</label>
-            <input v-model="uUsername" class="input mono" required />
+            <input v-model="uUsername" class="input mono" autocomplete="off" required />
           </div>
           <div class="form-field">
             <label>Имя</label>
-            <input v-model="uName" class="input" />
+            <input v-model="uName" class="input" autocomplete="off" />
           </div>
           <div class="form-field">
             <label>{{
               editingUser ? 'Новый пароль (оставьте пустым, чтобы не менять)' : 'Пароль'
             }}</label>
-            <input
-              v-model="uPassword"
-              class="input"
-              type="password"
-              :required="!editingUser"
-              minlength="6"
-            />
+            <div class="password-row">
+              <div class="password-input-wrap">
+                <input
+                  v-model="uPassword"
+                  :class="['input', 'password-input', passwordRevealed ? 'mono' : '']"
+                  :type="passwordRevealed ? 'text' : 'password'"
+                  :placeholder="editingUser ? 'Без изменений' : ''"
+                  :required="!editingUser"
+                  minlength="6"
+                  autocomplete="new-password"
+                />
+                <button
+                  v-if="uPassword"
+                  type="button"
+                  class="password-toggle"
+                  :title="passwordRevealed ? 'Скрыть пароль' : 'Показать пароль'"
+                  @click="passwordRevealed = !passwordRevealed"
+                >
+                  <svg
+                    v-if="passwordRevealed"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"
+                    />
+                    <path
+                      d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"
+                    />
+                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                  <svg
+                    v-else
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                </button>
+              </div>
+              <button
+                type="button"
+                class="btn"
+                style="white-space: nowrap"
+                :disabled="uSaving"
+                @click="fillGeneratedPassword"
+              >
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="3" y="3" width="18" height="18" rx="3" ry="3" />
+                  <circle cx="8.5" cy="8.5" r="1" fill="currentColor" />
+                  <circle cx="15.5" cy="8.5" r="1" fill="currentColor" />
+                  <circle cx="12" cy="12" r="1" fill="currentColor" />
+                  <circle cx="8.5" cy="15.5" r="1" fill="currentColor" />
+                  <circle cx="15.5" cy="15.5" r="1" fill="currentColor" />
+                </svg>
+                Сгенерировать
+              </button>
+            </div>
           </div>
           <div style="display: flex; gap: 20px">
             <label style="display: flex; align-items: center; gap: 6px; cursor: pointer">
@@ -212,11 +358,91 @@ onMounted(() => {
             </label>
           </div>
           <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px">
-            <button type="button" class="btn" @click="showUserModal = false">Отмена</button>
-            <button type="submit" class="btn btn-primary" :disabled="uSaving">Сохранить</button>
+            <button type="button" class="btn" :disabled="uSaving" @click="showUserModal = false">
+              Отмена
+            </button>
+            <button
+              type="submit"
+              class="btn btn-primary"
+              :disabled="uSaving"
+              :title="uPassword ? 'Также скопирует ссылку, логин и пароль' : undefined"
+            >
+              {{ submitLabel }}
+            </button>
           </div>
         </form>
       </div>
     </div>
+
+    <div
+      v-if="fallbackCredentials"
+      class="modal-backdrop"
+      @click.self="fallbackCredentials = ''"
+    >
+      <div class="modal" style="max-width: 440px">
+        <h2 class="modal-title">Скопируйте данные для входа вручную</h2>
+        <pre class="mono credentials-pre">{{ fallbackCredentials }}</pre>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px">
+          <button type="button" class="btn" @click="copyFallbackCredentials">Копировать</button>
+          <button type="button" class="btn btn-primary" @click="fallbackCredentials = ''">
+            Готово
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.password-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.password-input-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+}
+
+.password-input {
+  width: 100%;
+  padding-right: 36px;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.14s, background 0.14s;
+}
+
+.password-toggle:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.credentials-pre {
+  margin: 0;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+</style>
