@@ -1,15 +1,21 @@
 {
   "swagger": "2.0",
   "info": {
-    "title": "spine_v1/k8s_svc.proto",
+    "title": "spine_v1/api_key.proto",
     "version": "version not set"
   },
   "tags": [
+    {
+      "name": "ApiKeyService"
+    },
     {
       "name": "K8sSvcService"
     },
     {
       "name": "MonitoringService"
+    },
+    {
+      "name": "OAuthService"
     },
     {
       "name": "RouterService"
@@ -31,6 +37,89 @@
     "application/json"
   ],
   "paths": {
+    "/api-key": {
+      "get": {
+        "operationId": "ApiKeyService_List",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/spine_v1ApiKeyListRep"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "tags": [
+          "ApiKeyService"
+        ]
+      },
+      "post": {
+        "operationId": "ApiKeyService_Create",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/spine_v1ApiKeyCreateRep"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/spine_v1ApiKeyCreateReq"
+            }
+          }
+        ],
+        "tags": [
+          "ApiKeyService"
+        ]
+      }
+    },
+    "/api-key/{id}": {
+      "delete": {
+        "operationId": "ApiKeyService_Delete",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "type": "object",
+              "properties": {}
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "ApiKeyService"
+        ]
+      }
+    },
     "/k8s-svc": {
       "get": {
         "operationId": "K8sSvcService_List",
@@ -137,6 +226,123 @@
         ],
         "tags": [
           "MonitoringService"
+        ]
+      }
+    },
+    "/oauth/authorize": {
+      "post": {
+        "operationId": "OAuthService_Authorize",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/spine_v1OAuthAuthorizeRep"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/spine_v1OAuthAuthorizeReq"
+            }
+          }
+        ],
+        "tags": [
+          "OAuthService"
+        ]
+      }
+    },
+    "/oauth/authorize/describe": {
+      "post": {
+        "operationId": "OAuthService_DescribeAuthorization",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/spine_v1OAuthAuthorizeInfoRep"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/spine_v1OAuthAuthorizeReq"
+            }
+          }
+        ],
+        "tags": [
+          "OAuthService"
+        ]
+      }
+    },
+    "/oauth/grant": {
+      "get": {
+        "operationId": "OAuthService_ListGrants",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/spine_v1OAuthGrantListRep"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "tags": [
+          "OAuthService"
+        ]
+      }
+    },
+    "/oauth/grant/{id}": {
+      "delete": {
+        "operationId": "OAuthService_DeleteGrant",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "type": "object",
+              "properties": {}
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "OAuthService"
         ]
       }
     },
@@ -831,6 +1037,59 @@
         }
       }
     },
+    "spine_v1ApiKeyCreateRep": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      }
+    },
+    "spine_v1ApiKeyCreateReq": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "spine_v1ApiKeyListRep": {
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/spine_v1ApiKeyMain"
+          }
+        }
+      }
+    },
+    "spine_v1ApiKeyMain": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "key_prefix": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "last_used_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
     "spine_v1K8sSvcItem": {
       "type": "object",
       "properties": {
@@ -1070,6 +1329,98 @@
             "type": "object",
             "$ref": "#/definitions/spine_v1MonitoringEdge"
           }
+        }
+      }
+    },
+    "spine_v1OAuthAuthorizeInfoRep": {
+      "type": "object",
+      "properties": {
+        "client_name": {
+          "type": "string"
+        },
+        "redirect_uri": {
+          "type": "string"
+        },
+        "redirect_host": {
+          "type": "string"
+        }
+      }
+    },
+    "spine_v1OAuthAuthorizeRep": {
+      "type": "object",
+      "properties": {
+        "redirect_url": {
+          "type": "string"
+        }
+      }
+    },
+    "spine_v1OAuthAuthorizeReq": {
+      "type": "object",
+      "properties": {
+        "response_type": {
+          "type": "string"
+        },
+        "client_id": {
+          "type": "string"
+        },
+        "redirect_uri": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "code_challenge": {
+          "type": "string"
+        },
+        "code_challenge_method": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "resource": {
+          "type": "string"
+        },
+        "approve": {
+          "type": "boolean"
+        }
+      }
+    },
+    "spine_v1OAuthGrantListRep": {
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/spine_v1OAuthGrantMain"
+          }
+        }
+      }
+    },
+    "spine_v1OAuthGrantMain": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "client_name": {
+          "type": "string"
+        },
+        "redirect_host": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "connected_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "last_used_at": {
+          "type": "string",
+          "format": "date-time"
         }
       }
     },

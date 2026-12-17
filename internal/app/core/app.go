@@ -9,29 +9,38 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rendau/mobone/v2"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
 	appCommon "github.com/rendau/spine/internal/app/common"
 	configCore "github.com/rendau/spine/internal/config/core"
 	"github.com/rendau/spine/internal/constant"
+	domainApikeyRepoDbP "github.com/rendau/spine/internal/domain/apikey/repo/db"
+	domainApikeyServiceP "github.com/rendau/spine/internal/domain/apikey/service"
+	domainOauthRepoDbP "github.com/rendau/spine/internal/domain/oauth/repo/db"
+	domainOauthServiceP "github.com/rendau/spine/internal/domain/oauth/service"
 	domainSessionServiceP "github.com/rendau/spine/internal/domain/session/service"
 	domainSvcRepoDbP "github.com/rendau/spine/internal/domain/svc/repo/db"
 	domainSvcServiceP "github.com/rendau/spine/internal/domain/svc/service"
 	domainUsrRepoDbP "github.com/rendau/spine/internal/domain/usr/repo/db"
 	domainUsrServiceP "github.com/rendau/spine/internal/domain/usr/service"
 	handlerGrpcP "github.com/rendau/spine/internal/handler/grpc"
+	handlerMcpP "github.com/rendau/spine/internal/handler/mcp"
 	serviceK8sServiceP "github.com/rendau/spine/internal/service/k8s/service"
 	servicePrometheusServiceP "github.com/rendau/spine/internal/service/prometheus/service"
 	serviceRouterhubServiceP "github.com/rendau/spine/internal/service/routerhub/service"
 	serviceSnapshotServiceP "github.com/rendau/spine/internal/service/snapshot/service"
+	usecaseApikeyP "github.com/rendau/spine/internal/usecase/apikey"
 	usecaseK8ssvcP "github.com/rendau/spine/internal/usecase/k8ssvc"
 	usecaseMonitoringP "github.com/rendau/spine/internal/usecase/monitoring"
+	usecaseOauthP "github.com/rendau/spine/internal/usecase/oauth"
 	usecaseRouterP "github.com/rendau/spine/internal/usecase/router"
 	usecaseSnapshotP "github.com/rendau/spine/internal/usecase/snapshot"
 	usecaseSvcP "github.com/rendau/spine/internal/usecase/svc"
@@ -44,11 +53,14 @@ type App struct {
 
 	pgpool          *pgxpool.Pool
 	snapshotService *serviceSnapshotServiceP.Service
+	oauthUsecase    *usecaseOauthP.Usecase
 
 	grpcServer       *GrpcServer
 	httpServer       *http.Server
+	mcpServer        *http.Server
 	systemHttpServer *http.Server
 
+	wg        sync.WaitGroup
 	ctx       context.Context
 	ctxCancel context.CancelFunc
 
@@ -68,6 +80,14 @@ func (a *App) Init() {
 	}
 	if configCore.Conf.PgDsn == "" {
 		appCommon.ErrCheck(errors.New("PG_DSN is required"), "config")
+	}
+	if configCore.Conf.McpOAuthEnabled {
+		if !configCore.Conf.McpEnabled {
+			appCommon.ErrCheck(errors.New("MCP_ENABLED=true is required when MCP_OAUTH_ENABLED=true"), "config")
+		}
+		if configCore.Conf.McpPublicURL == "" || configCore.Conf.McpOAuthAdminURL == "" {
+			appCommon.ErrCheck(errors.New("MCP_PUBLIC_URL and MCP_OAUTH_ADMIN_URL are required when MCP_OAUTH_ENABLED=true"), "config")
+		}
 	}
 
 	// globalTracer
@@ -128,6 +148,52 @@ func (a *App) Init() {
 	monitoringUsecase := usecaseMonitoringP.New(promService, sessionService)
 	monitoringHandler := handlerGrpcP.NewMonitoring(monitoringUsecase)
 
+	// api key
+	apiKeyRepo := domainApikeyRepoDbP.New(a.pgpool)
+	apiKeyService := domainApikeyServiceP.New(apiKeyRepo)
+	apiKeyUsecase := usecaseApikeyP.New(apiKeyService, usrService, sessionService)
+	apiKeyHandler := handlerGrpcP.NewApiKey(apiKeyUsecase)
+
+	// oauth
+	oauthRepo := domainOauthRepoDbP.New(a.pgpool)
+	oauthService := domainOauthServiceP.New(oauthRepo)
+	a.oauthUsecase = usecaseOauthP.New(
+		usecaseOauthP.Config{
+			Enabled:      configCore.Conf.McpOAuthEnabled,
+			Issuer:       configCore.Conf.McpPublicURL,
+			AdminURL:     configCore.Conf.McpOAuthAdminURL,
+			RedirectUris: configCore.Conf.McpOAuthRedirectURIs,
+			AccessTTL:    configCore.Conf.McpOAuthAccessTTL,
+			RefreshTTL:   configCore.Conf.McpOAuthRefreshTTL,
+		},
+		oauthService,
+		domainOauthServiceP.NewClientCodec(configCore.Conf.JwtSecret),
+		usrService,
+		sessionService,
+		mobone.NewTransactionManager(a.pgpool),
+	)
+	oauthHandler := handlerGrpcP.NewOAuth(a.oauthUsecase)
+
+	// mcp server
+	if configCore.Conf.McpEnabled {
+		mcpHandler := handlerMcpP.New(
+			sessionService,
+			apiKeyUsecase,
+			a.oauthUsecase,
+			svcUsecase,
+			k8sSvcUsecase,
+			snapshotUsecase,
+			routerUsecase,
+			monitoringUsecase,
+		)
+		a.mcpServer = &http.Server{
+			Addr:              ":" + configCore.Conf.McpPort,
+			Handler:           mcpHandler.HTTPHandler(),
+			ReadHeaderTimeout: 2 * time.Second,
+			MaxHeaderBytes:    300 * 1024,
+		}
+	}
+
 	// grpc server
 	{
 		a.grpcServer = NewGrpcServer("core", configCore.Conf.RouterToken, usrUsecase.ResolveSessionContext, func(server *grpc.Server) {
@@ -137,6 +203,8 @@ func (a *App) Init() {
 			spine_v1.RegisterSnapshotServiceServer(server, snapshotHandler)
 			spine_v1.RegisterRouterServiceServer(server, routerHandler)
 			spine_v1.RegisterMonitoringServiceServer(server, monitoringHandler)
+			spine_v1.RegisterApiKeyServiceServer(server, apiKeyHandler)
+			spine_v1.RegisterOAuthServiceServer(server, oauthHandler)
 		})
 	}
 
@@ -158,6 +226,8 @@ func (a *App) Init() {
 				spine_v1.RegisterSnapshotServiceHandler,
 				spine_v1.RegisterRouterServiceHandler,
 				spine_v1.RegisterMonitoringServiceHandler,
+				spine_v1.RegisterApiKeyServiceHandler,
+				spine_v1.RegisterOAuthServiceHandler,
 			}
 			for _, h := range handlers {
 				err = h(context.Background(), mux, conn)
@@ -198,6 +268,13 @@ func (a *App) PreStartHook() {
 func (a *App) Start() {
 	slog.Info("Starting spine-core", "version", constant.Version, "commit", constant.Commit, "built_at", constant.BuiltAt)
 
+	// oauth cleanup
+	if configCore.Conf.McpOAuthEnabled && a.oauthUsecase != nil {
+		a.wg.Go(func() {
+			a.oauthUsecase.RunCleanup(a.ctx, time.Hour)
+		})
+	}
+
 	// grpc server
 	{
 		err := a.grpcServer.Start()
@@ -213,6 +290,17 @@ func (a *App) Start() {
 			}
 		}()
 		slog.Info("http-server started " + a.httpServer.Addr)
+	}
+
+	// mcp server
+	if a.mcpServer != nil {
+		go func() {
+			err := a.mcpServer.ListenAndServe()
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("mcp-http-server stopped", "error", err)
+			}
+		}()
+		slog.Info("mcp-http-server started " + a.mcpServer.Addr)
 	}
 
 	// system http server
@@ -250,6 +338,17 @@ func (a *App) Stop() {
 		}
 	}
 
+	// mcp server
+	if a.mcpServer != nil {
+		ctx, ctxCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer ctxCancel()
+
+		if err := a.mcpServer.Shutdown(ctx); err != nil {
+			slog.Error("mcp-http-server shutdown error", "error", err)
+			a.exitCode = 1
+		}
+	}
+
 	// system http server
 	{
 		ctx, ctxCancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -267,6 +366,7 @@ func (a *App) Stop() {
 
 func (a *App) WaitJobs() {
 	slog.Info("waiting jobs")
+	a.wg.Wait()
 }
 
 func (a *App) Exit() {

@@ -164,6 +164,58 @@ export interface MonitoringSeriesRep {
   latency_points: MonitoringLatencyPoint[]
 }
 
+export interface ApiKeyMain {
+  id: string
+  name: string
+  key_prefix: string
+  created_at?: string
+  last_used_at?: string
+}
+
+export interface ApiKeyListRep {
+  results: ApiKeyMain[]
+}
+
+export interface ApiKeyCreateRep {
+  id: string
+  key: string
+}
+
+export interface OAuthAuthorizeReq {
+  response_type: string
+  client_id: string
+  redirect_uri: string
+  state: string
+  code_challenge: string
+  code_challenge_method: string
+  scope: string
+  resource: string
+  approve?: boolean
+}
+
+export interface OAuthAuthorizeInfoRep {
+  client_name: string
+  redirect_uri: string
+  redirect_host: string
+}
+
+export interface OAuthAuthorizeRep {
+  redirect_url: string
+}
+
+export interface OAuthGrantMain {
+  id: string
+  client_name: string
+  redirect_host: string
+  created_at?: string
+  connected_at?: string
+  last_used_at?: string
+}
+
+export interface OAuthGrantListRep {
+  results: OAuthGrantMain[]
+}
+
 export function toNum(val: string | number | undefined | null): number {
   if (val === undefined || val === null || val === '') return 0
   return typeof val === 'number' ? val : Number(val) || 0

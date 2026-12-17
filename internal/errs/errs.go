@@ -21,12 +21,15 @@ const (
 	IncorrectPageSize = Err("incorrect_page_size")
 	IdRequired        = Err("id_required")
 
-	UsernameExists   = Err("username_exists")
-	AliasExists      = Err("alias_exists")
-	PasswordRequired = Err("password_required")
-	PasswordMismatch = Err("password_mismatch")
-	TooManyAttempts  = Err("too_many_attempts")
-	CannotDeleteSelf = Err("cannot_delete_self")
+	UsernameExists      = Err("username_exists")
+	AliasExists         = Err("alias_exists")
+	NameRequired        = Err("name_required")
+	PasswordRequired    = Err("password_required")
+	PasswordMismatch    = Err("password_mismatch")
+	TooManyAttempts     = Err("too_many_attempts")
+	CannotDeleteSelf    = Err("cannot_delete_self")
+	OAuthNotEnabled     = Err("oauth_not_enabled")
+	OAuthInvalidRequest = Err("oauth_invalid_request")
 )
 
 type ErrFull struct {

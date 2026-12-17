@@ -4,6 +4,7 @@
 
 - [Стратегия и целевая архитектура](docs/strategy.md)
 - [План реализации Этапа 1 (Sync Router & Core)](docs/stage-1-plan.md)
+- [Встроенный MCP-сервер и OAuth 2.1](docs/mcp-server.md)
 
 ## Тестовый стенд
 

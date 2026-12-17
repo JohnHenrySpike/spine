@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package spine_v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "/spine_v1";
+
+service OAuthService {
+  rpc DescribeAuthorization(OAuthAuthorizeReq) returns (OAuthAuthorizeInfoRep) {
+    option (google.api.http) = {
+      post: "/oauth/authorize/describe"
+      body: "*"
+    };
+  }
+
+  rpc Authorize(OAuthAuthorizeReq) returns (OAuthAuthorizeRep) {
+    option (google.api.http) = {
+      post: "/oauth/authorize"
+      body: "*"
+    };
+  }
+
+  rpc ListGrants(google.protobuf.Empty) returns (OAuthGrantListRep) {
+    option (google.api.http) = {
+      get: "/oauth/grant"
+    };
+  }
+
+  rpc DeleteGrant(OAuthGrantGetReq) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/oauth/grant/{id}"
+    };
+  }
+}
+
+message OAuthAuthorizeReq {
+  string response_type = 1;
+  string client_id = 2;
+  string redirect_uri = 3;
+  string state = 4;
+  string code_challenge = 5;
+  string code_challenge_method = 6;
+  string scope = 7;
+  string resource = 8;
+  bool approve = 9;
+}
+
+message OAuthAuthorizeInfoRep {
+  string client_name = 1;
+  string redirect_uri = 2;
+  string redirect_host = 3;
+}
+
+message OAuthAuthorizeRep {
+  string redirect_url = 1;
+}
+
+message OAuthGrantMain {
+  string id = 1;
+  string client_name = 2;
+  string redirect_host = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp connected_at = 5;
+  google.protobuf.Timestamp last_used_at = 6;
+}
+
+message OAuthGrantListRep {
+  repeated OAuthGrantMain results = 1;
+}
+
+message OAuthGrantGetReq {
+  string id = 1;
+}

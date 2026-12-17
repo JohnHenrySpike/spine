@@ -2,15 +2,17 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { apiFetch, setUnauthorizedListener } from './api'
 import AuthView from './components/AuthView.vue'
+import OAuthAuthorizeView from './components/OAuthAuthorizeView.vue'
 import ServicesView from './components/ServicesView.vue'
 import TopologyView from './components/TopologyView.vue'
 import RoutersView from './components/RoutersView.vue'
 import UsersView from './components/UsersView.vue'
 import { type SnapshotVersionRep, type UsrMain, toNum } from './types'
 
-type PageKey = 'services' | 'topology' | 'routers' | 'users'
+type PageKey = 'services' | 'topology' | 'routers' | 'users' | 'oauth-authorize'
 
 function routeFromPathname(pathname: string): PageKey {
+  if (pathname.startsWith('/oauth/authorize')) return 'oauth-authorize'
   if (pathname.startsWith('/topology')) return 'topology'
   if (pathname.startsWith('/routers')) return 'routers'
   if (pathname.startsWith('/users')) return 'users'
@@ -35,10 +37,10 @@ function showToast(msg: string) {
   }, 2800)
 }
 
-function navigate(page: PageKey) {
+function navigate(page: Exclude<PageKey, 'oauth-authorize'>) {
   currentPage.value = page
   const targetPath = `/${page}`
-  if (window.location.pathname !== targetPath) {
+  if (window.location.pathname !== targetPath || window.location.search !== '') {
     window.history.pushState({}, '', targetPath)
   }
 }
@@ -98,6 +100,12 @@ onUnmounted(() => {
   </div>
 
   <AuthView v-else-if="!currentUser" @authenticated="checkSession" />
+
+  <OAuthAuthorizeView
+    v-else-if="currentPage === 'oauth-authorize'"
+    :current-user="currentUser"
+    @go-home="navigate('services')"
+  />
 
   <div v-else class="app-shell">
     <header class="topbar">

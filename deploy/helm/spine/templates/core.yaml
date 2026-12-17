@@ -37,6 +37,9 @@ spec:
             - name: grpc
               containerPort: 5050
               protocol: TCP
+            - name: mcp
+              containerPort: 5060
+              protocol: TCP
             - name: system
               containerPort: 3003
               protocol: TCP
@@ -89,6 +92,10 @@ spec:
       targetPort: grpc
       protocol: TCP
       appProtocol: grpc
+    - name: mcp
+      port: {{ .Values.core.service.mcpPort }}
+      targetPort: mcp
+      protocol: TCP
     - name: system
       port: {{ .Values.core.service.systemPort }}
       targetPort: system

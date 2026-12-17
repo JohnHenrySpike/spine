@@ -22,6 +22,7 @@ core:
   service:
     httpPort: 80
     grpcPort: 5050
+    mcpPort: 5060
     systemPort: 3003
   # Используется только при kusec.enabled == false (локальный стенд)
   localConfig:
