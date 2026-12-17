@@ -8,7 +8,7 @@ import {
   toNum,
 } from '../types'
 
-const windowVal = ref<'5m' | '15m' | '1h' | '24h'>('5m')
+const windowVal = ref<'5m' | '15m' | '1h' | '24h'>('1h')
 const loading = ref(false)
 const topology = ref<MonitoringTopologyRep | null>(null)
 const series = ref<MonitoringSeriesRep | null>(null)

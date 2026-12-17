@@ -451,7 +451,7 @@ func normalizeWindow(w string) string {
 	case "5m", "15m", "1h", "24h":
 		return strings.TrimSpace(w)
 	default:
-		return "5m"
+		return "1h"
 	}
 }
 
