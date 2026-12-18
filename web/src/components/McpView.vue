@@ -22,6 +22,7 @@ const emit = defineEmits<{
 const apiKeys = ref<ApiKeyMain[]>([])
 const oauthGrants = ref<OAuthGrantMain[]>([])
 const mcpLoading = ref(false)
+const loadError = ref('')
 const newKeyName = ref('')
 const keyCreating = ref(false)
 const keyErr = ref('')
@@ -46,6 +47,7 @@ async function copyText(val: string, label: string) {
 async function loadMcpCredentials() {
   if (!props.currentUser.is_admin) return
   mcpLoading.value = true
+  loadError.value = ''
   try {
     const [keysRep, grantsRep] = await Promise.all([
       apiFetch<ApiKeyListRep>('/api-key'),
@@ -53,8 +55,8 @@ async function loadMcpCredentials() {
     ])
     apiKeys.value = keysRep.results || []
     oauthGrants.value = grantsRep.results || []
-  } catch {
-    // ignore
+  } catch (err) {
+    loadError.value = err instanceof ApiError ? err.message : 'Не удалось загрузить данные MCP'
   } finally {
     mcpLoading.value = false
   }
@@ -129,6 +131,8 @@ onMounted(() => {
     </div>
 
     <template v-else>
+      <div v-if="loadError" class="alert-error">{{ loadError }}</div>
+
       <div class="card" style="margin-bottom: 18px">
         <div style="font-weight: 600; margin-bottom: 4px">Подключённые приложения MCP (OAuth)</div>
         <div style="color: var(--text-muted); font-size: 12.5px; margin-bottom: 14px">
@@ -158,7 +162,7 @@ onMounted(() => {
                 <td class="mono">{{ g.redirect_host || '—' }}</td>
                 <td>{{ formatDateTime(g.connected_at || g.created_at) }}</td>
                 <td>{{ formatDateTime(g.last_used_at) }}</td>
-                <td style="text-align: right">
+                <td style="text-align: right; white-space: nowrap">
                   <button class="btn btn-sm btn-danger" @click="disconnectOAuthGrant(g)">
                     Отключить
                   </button>
@@ -203,7 +207,7 @@ onMounted(() => {
           <input
             v-model="newKeyName"
             class="input"
-            style="min-width: 260px"
+            style="width: 280px; max-width: 100%"
             placeholder="Название ключа (напр. local-cli)"
             required
           />
@@ -212,7 +216,10 @@ onMounted(() => {
           </button>
         </form>
 
-        <div v-if="apiKeys.length === 0" style="color: var(--text-muted); font-size: 13px">
+        <div v-if="mcpLoading && apiKeys.length === 0" class="empty-state" style="padding: 16px">
+          Загрузка...
+        </div>
+        <div v-else-if="apiKeys.length === 0" style="color: var(--text-muted); font-size: 13px">
           API-ключи ещё не созданы.
         </div>
         <div v-else class="table-wrap">
@@ -232,7 +239,7 @@ onMounted(() => {
                 <td class="mono">{{ k.key_prefix }}…</td>
                 <td>{{ formatDateTime(k.created_at) }}</td>
                 <td>{{ formatDateTime(k.last_used_at) }}</td>
-                <td style="text-align: right">
+                <td style="text-align: right; white-space: nowrap">
                   <button class="btn btn-sm btn-danger" @click="deleteApiKey(k)">Удалить</button>
                 </td>
               </tr>

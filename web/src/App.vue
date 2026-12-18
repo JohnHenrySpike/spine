@@ -71,6 +71,9 @@ function onDocMouseDown(ev: MouseEvent) {
 function onDocKeyDown(ev: KeyboardEvent) {
   if (ev.key === 'Escape') {
     userMenuOpen.value = false
+    if (showProfileModal.value && !profileSaving.value) {
+      showProfileModal.value = false
+    }
   }
 }
 
@@ -184,7 +187,7 @@ onUnmounted(() => {
 
   <div v-else class="app-shell">
     <header class="topbar">
-      <div style="display: flex; align-items: center; gap: 24px">
+      <div class="topbar-left">
         <div class="brand" style="cursor: pointer" @click="navigate('services')">
           <img src="/mark.svg" alt="" class="brand-logo" />
           <span>Spine</span>
@@ -241,7 +244,20 @@ onUnmounted(() => {
             @click="userMenuOpen = !userMenuOpen"
           >
             <span>{{ currentUser.name || currentUser.username }}</span>
-            <span class="user-menu-caret">▾</span>
+            <span class="user-menu-caret">
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </span>
           </button>
 
           <div v-if="userMenuOpen" class="user-dropdown">
@@ -287,7 +303,11 @@ onUnmounted(() => {
       />
     </main>
 
-    <div v-if="showProfileModal" class="modal-backdrop" @click.self="showProfileModal = false">
+    <div
+      v-if="showProfileModal"
+      class="modal-backdrop"
+      @mousedown.self="!profileSaving && (showProfileModal = false)"
+    >
       <div class="modal" style="max-width: 460px">
         <h2 class="modal-title">
           Мой профиль (<code class="mono">{{ currentUser.username }}</code>)
@@ -307,6 +327,7 @@ onUnmounted(() => {
               v-model="currentPassword"
               class="input"
               type="password"
+              :required="Boolean(newPassword)"
               autocomplete="current-password"
             />
           </div>

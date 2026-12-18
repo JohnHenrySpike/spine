@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { apiFetch } from '../api'
-import { type RouterListRep, type RouterStateItem, toNum } from '../types'
+import { ApiError, type RouterListRep, type RouterStateItem, toNum } from '../types'
 
 const loading = ref(false)
+const listError = ref('')
 const currentVersion = ref(0)
 const currentHash = ref('')
 const items = ref<RouterStateItem[]>([])
@@ -17,6 +18,9 @@ async function loadRouters() {
     currentVersion.value = toNum(rep.current_snapshot_version)
     currentHash.value = rep.current_snapshot_hash || ''
     items.value = rep.results || []
+    listError.value = ''
+  } catch (err) {
+    listError.value = err instanceof ApiError ? err.message : 'Не удалось загрузить статус роутеров'
   } finally {
     loading.value = false
   }
@@ -73,7 +77,10 @@ onUnmounted(() => {
     </div>
 
     <div class="card">
-      <div v-if="items.length === 0" class="empty-state">
+      <div v-if="listError" class="alert-error">{{ listError }}</div>
+
+      <div v-if="loading && items.length === 0" class="empty-state">Загрузка роутеров...</div>
+      <div v-else-if="items.length === 0" class="empty-state">
         Пока не получено ни одного heartbeat от подов <code class="mono">spine-sync-router</code>.
         Убедитесь, что у роутеров задан <code class="mono">CORE_GRPC_ADDRESS</code>.
       </div>

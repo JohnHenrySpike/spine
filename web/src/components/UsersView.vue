@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { apiFetch } from '../api'
 import { ApiError, type UsrMain, toNum } from '../types'
 
@@ -32,6 +32,7 @@ const emit = defineEmits<{
 
 const users = ref<UsrMain[]>([])
 const loading = ref(false)
+const listError = ref('')
 
 const showUserModal = ref(false)
 const editingUser = ref<UsrMain | null>(null)
@@ -56,11 +57,15 @@ const submitLabel = computed(() => {
 
 async function loadUsers() {
   loading.value = true
+  listError.value = ''
   try {
     const rep = await apiFetch<{ results: UsrMain[] }>(
       '/usr?list_params.page=0&list_params.page_size=200&list_params.with_total_count=true',
     )
     users.value = rep.results || []
+  } catch (err) {
+    listError.value =
+      err instanceof ApiError ? err.message : 'Не удалось загрузить список пользователей'
   } finally {
     loading.value = false
   }
@@ -180,8 +185,22 @@ async function deleteUser(u: UsrMain) {
   }
 }
 
+function onKeyDown(ev: KeyboardEvent) {
+  if (ev.key !== 'Escape') return
+  if (fallbackCredentials.value) {
+    fallbackCredentials.value = ''
+  } else if (showUserModal.value && !uSaving.value) {
+    showUserModal.value = false
+  }
+}
+
 onMounted(() => {
+  document.addEventListener('keydown', onKeyDown)
   void loadUsers()
+})
+
+onUnmounted(() => {
+  document.removeEventListener('keydown', onKeyDown)
 })
 </script>
 
@@ -198,7 +217,9 @@ onMounted(() => {
     </div>
 
     <div class="card">
-      <div v-if="loading" class="empty-state">Загрузка...</div>
+      <div v-if="listError" class="alert-error">{{ listError }}</div>
+      <div v-if="loading && users.length === 0" class="empty-state">Загрузка...</div>
+      <div v-else-if="users.length === 0" class="empty-state">Список пользователей пуст.</div>
       <div v-else class="table-wrap">
         <table class="data-table">
           <thead>
@@ -226,7 +247,7 @@ onMounted(() => {
                   {{ u.active ? 'Active' : 'Blocked' }}
                 </span>
               </td>
-              <td v-if="currentUser.is_admin" style="text-align: right">
+              <td v-if="currentUser.is_admin" style="text-align: right; white-space: nowrap">
                 <button class="btn btn-sm" style="margin-right: 6px" @click="openEditUser(u)">
                   Изменить
                 </button>
@@ -247,7 +268,7 @@ onMounted(() => {
     <div
       v-if="showUserModal"
       class="modal-backdrop"
-      @click.self="!uSaving && (showUserModal = false)"
+      @mousedown.self="!uSaving && (showUserModal = false)"
     >
       <div class="modal" style="max-width: 480px">
         <h2 class="modal-title">
@@ -377,7 +398,7 @@ onMounted(() => {
     <div
       v-if="fallbackCredentials"
       class="modal-backdrop"
-      @click.self="fallbackCredentials = ''"
+      @mousedown.self="fallbackCredentials = ''"
     >
       <div class="modal" style="max-width: 440px">
         <h2 class="modal-title">Скопируйте данные для входа вручную</h2>

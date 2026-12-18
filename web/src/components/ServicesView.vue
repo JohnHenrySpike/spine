@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { apiFetch } from '../api'
 import {
   ApiError,
@@ -23,8 +23,10 @@ const emit = defineEmits<{
 const items = ref<SvcMain[]>([])
 const spineDomain = ref(props.defaultDomain || 'spine.internal')
 const loading = ref(false)
+const listError = ref('')
 const search = ref('')
 const kindFilter = ref<'' | 'k8s' | 'external'>('')
+let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 const showModal = ref(false)
 const editingId = ref<number | null>(null)
@@ -59,6 +61,8 @@ const filteredK8s = computed(() => {
   )
 })
 
+const hasActiveFilter = computed(() => Boolean(search.value.trim() || kindFilter.value))
+
 const previewHttpUrl = computed(() => {
   const a = form.value.alias.trim().toLowerCase() || '<alias>'
   return `http://${a}.${spineDomain.value}`
@@ -66,12 +70,16 @@ const previewHttpUrl = computed(() => {
 
 const previewGrpcAddr = computed(() => {
   const a = form.value.alias.trim().toLowerCase() || '<alias>'
-  const p = form.value.grpc_port > 0 ? 5050 : 5050
-  return `${a}.${spineDomain.value}:${p}`
+  return `${a}.${spineDomain.value}:5050`
 })
 
 async function loadServices() {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
   loading.value = true
+  listError.value = ''
   try {
     const params = new URLSearchParams()
     params.set('list_params.page', '0')
@@ -83,10 +91,25 @@ async function loadServices() {
     const rep = await apiFetch<SvcListRep>(`/svc?${params.toString()}`)
     items.value = rep.results || []
     if (rep.spine_domain) spineDomain.value = rep.spine_domain
+  } catch (err) {
+    listError.value = err instanceof ApiError ? err.message : 'Не удалось загрузить список сервисов'
   } finally {
     loading.value = false
   }
 }
+
+function resetFilters() {
+  search.value = ''
+  kindFilter.value = ''
+  void loadServices()
+}
+
+watch(search, () => {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    void loadServices()
+  }, 250)
+})
 
 async function loadK8sServices() {
   k8sLoading.value = true
@@ -231,8 +254,20 @@ async function copyText(val: string) {
   }
 }
 
+function onKeyDown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && showModal.value && !saving.value) {
+    showModal.value = false
+  }
+}
+
 onMounted(() => {
+  document.addEventListener('keydown', onKeyDown)
   void loadServices()
+})
+
+onUnmounted(() => {
+  document.removeEventListener('keydown', onKeyDown)
+  if (searchTimer) clearTimeout(searchTimer)
 })
 </script>
 
@@ -260,26 +295,42 @@ onMounted(() => {
           <input
             v-model="search"
             class="input"
-            style="min-width: 260px"
+            style="width: 280px; max-width: 100%"
             placeholder="Поиск по alias, сервису, namespace..."
             @keyup.enter="loadServices"
           />
-          <select v-model="kindFilter" class="select" @change="loadServices">
+          <select
+            v-model="kindFilter"
+            class="select"
+            style="min-width: 156px"
+            @change="loadServices"
+          >
             <option value="">Все типы</option>
             <option value="k8s">Kubernetes</option>
             <option value="external">Внешние хосты</option>
           </select>
-          <button class="btn" @click="loadServices">Обновить</button>
+          <button class="btn" @click="loadServices">
+            {{ loading ? 'Обновление...' : 'Обновить' }}
+          </button>
         </div>
         <div style="color: var(--text-muted); font-size: 12.5px">
           Всего сервисов: <strong>{{ items.length }}</strong>
         </div>
       </div>
 
-      <div v-if="loading" class="empty-state">Загрузка сервисов...</div>
+      <div v-if="listError" class="alert-error">{{ listError }}</div>
+
+      <div v-if="loading && items.length === 0" class="empty-state">Загрузка сервисов...</div>
+      <div v-else-if="items.length === 0 && hasActiveFilter" class="empty-state">
+        <div>По заданному фильтру сервисы не найдены.</div>
+        <button class="btn btn-sm" style="margin-top: 10px" @click="resetFilters">
+          Сбросить фильтр
+        </button>
+      </div>
       <div v-else-if="items.length === 0" class="empty-state">
-        В шине пока не зарегистрировано ни одного сервиса. Нажмите «Добавить из Kubernetes», чтобы
-        подключить первый маршрут.
+        В шине пока не зарегистрировано ни одного сервиса.<template v-if="isAdmin">
+          Нажмите «Добавить из Kubernetes», чтобы подключить первый маршрут.
+        </template>
       </div>
 
       <div v-else class="table-wrap">
@@ -323,33 +374,42 @@ onMounted(() => {
                 <span v-if="svc.grpc_port > 0" class="badge badge-muted">
                   gRPC :{{ svc.grpc_port }}
                 </span>
+                <span v-if="svc.http_port <= 0 && svc.grpc_port <= 0" style="color: var(--text-dim)">
+                  —
+                </span>
               </td>
               <td>
-                <div
+                <button
                   v-if="svc.http_port > 0"
+                  type="button"
                   class="copy-pill mono"
                   title="Нажмите, чтобы скопировать HTTP URL для kusec"
                   @click="copyText(`http://${svc.alias}.${spineDomain}`)"
                 >
                   <span class="copy-tag">HTTP</span>
                   <span>http://{{ svc.alias }}.{{ spineDomain }}</span>
-                </div>
-                <div
+                </button>
+                <button
                   v-if="svc.grpc_port > 0"
+                  type="button"
                   class="copy-pill mono"
                   title="Нажмите, чтобы скопировать gRPC адрес для kusec"
                   @click="copyText(`${svc.alias}.${spineDomain}:5050`)"
                 >
                   <span class="copy-tag">gRPC</span>
                   <span>{{ svc.alias }}.{{ spineDomain }}:5050</span>
-                </div>
+                </button>
+                <span v-if="svc.http_port <= 0 && svc.grpc_port <= 0" style="color: var(--text-dim)">
+                  —
+                </span>
               </td>
               <td>
                 <button
+                  type="button"
                   class="badge"
                   :class="svc.enabled ? 'badge-green' : 'badge-amber'"
-                  style="border: none; cursor: pointer"
                   :disabled="!isAdmin"
+                  :title="isAdmin ? 'Нажмите, чтобы переключить статус маршрута' : undefined"
                   @click="toggleEnabled(svc)"
                 >
                   {{ svc.enabled ? 'Активен' : 'Отключён' }}
@@ -368,7 +428,7 @@ onMounted(() => {
     </div>
 
     <!-- Модальное окно создания/редактирования -->
-    <div v-if="showModal" class="modal-backdrop" @click.self="showModal = false">
+    <div v-if="showModal" class="modal-backdrop" @mousedown.self="!saving && (showModal = false)">
       <div class="modal">
         <h2 class="modal-title">
           {{ editingId ? `Редактирование сервиса ${form.alias}` : 'Регистрация сервиса в Spine' }}
@@ -408,11 +468,28 @@ onMounted(() => {
             </button>
           </div>
 
-          <div v-if="!k8sLoading && !k8sAvailable" style="font-size: 12.5px; color: var(--text-muted)">
+          <div
+            v-if="k8sLoading && k8sItems.length === 0"
+            style="font-size: 12.5px; color: var(--text-muted)"
+          >
+            Загрузка сервисов из кластера...
+          </div>
+
+          <div
+            v-else-if="!k8sAvailable"
+            style="font-size: 12.5px; color: var(--text-muted)"
+          >
             Kubernetes API недоступен в текущем окружении — заполните namespace и имя сервиса вручную.
           </div>
 
-          <template v-else-if="k8sItems.length > 0">
+          <div
+            v-else-if="k8sItems.length === 0"
+            style="font-size: 12.5px; color: var(--text-muted)"
+          >
+            Сервисы в кластере не найдены.
+          </div>
+
+          <template v-else>
             <input
               v-model="k8sSearch"
               class="input"
@@ -421,9 +498,20 @@ onMounted(() => {
             />
             <div class="k8s-picker-list">
               <div
+                v-if="filteredK8s.length === 0"
+                style="padding: 12px; font-size: 12.5px; color: var(--text-muted); text-align: center"
+              >
+                Ничего не найдено по запросу
+              </div>
+              <div
                 v-for="ks in filteredK8s"
                 :key="`${ks.namespace}/${ks.name}`"
-                class="k8s-picker-item"
+                :class="[
+                  'k8s-picker-item',
+                  ks.namespace === form.k8s_namespace && ks.name === form.k8s_service
+                    ? 'selected'
+                    : '',
+                ]"
                 @click="pickK8sService(ks)"
               >
                 <div>
@@ -532,6 +620,12 @@ onMounted(() => {
             <div style="color: var(--text-muted); margin-bottom: 4px">Адреса в шине для клиентов:</div>
             <div v-if="form.http_port > 0" class="mono">HTTP: {{ previewHttpUrl }}</div>
             <div v-if="form.grpc_port > 0" class="mono">gRPC: {{ previewGrpcAddr }}</div>
+            <div
+              v-if="form.http_port <= 0 && form.grpc_port <= 0"
+              style="color: var(--amber)"
+            >
+              Укажите HTTP и/или gRPC порт больше 0
+            </div>
           </div>
 
           <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px">
