@@ -17,6 +17,8 @@ type WindowKey = '5m' | '15m' | '1h' | '24h'
 type RateUnit = 'rpm' | 'rps'
 type ColorMode = 'health' | 'latency' | 'protocol'
 type LabelMode = 'auto' | 'all' | 'none'
+type LayoutMode = 'flow' | 'hubs' | 'domains' | 'ego'
+type PortSide = 'right' | 'left' | 'bottom' | 'top'
 type ErrSortMode = 'count' | 'rate'
 type NodeDirMode = 'all' | 'in' | 'out'
 type MethodSortCol = 'rps' | 'error_rate' | 'p50' | 'p95' | 'p99'
@@ -24,11 +26,19 @@ type InspectorTab = 'methods' | 'edges'
 
 const NODE_W = 208
 const NODE_H = 64
+const HUB_W = 224
+const HUB_H = 68
+const LAYOUT_STORAGE_KEY = 'spine_topology_layout'
 
 const windowVal = ref<WindowKey>('1h')
 const rateUnit = ref<RateUnit>('rpm')
 const colorMode = ref<ColorMode>('health')
 const labelMode = ref<LabelMode>('auto')
+const layoutMode = ref<LayoutMode>('flow')
+const hideLowTraffic = ref(false)
+const egoFocusNode = ref('')
+const egoHops = ref<1 | 2>(1)
+const collapsedDomains = reactive<Record<string, boolean>>({})
 const flowPaused = ref(false)
 const graphExpanded = ref(false)
 
@@ -109,6 +119,20 @@ function methodKeyOf(m: MonitoringMethodStat): string {
 }
 
 function readUrlState() {
+  try {
+    const savedLayout = window.localStorage.getItem(LAYOUT_STORAGE_KEY)
+    if (
+      savedLayout === 'flow' ||
+      savedLayout === 'hubs' ||
+      savedLayout === 'domains' ||
+      savedLayout === 'ego'
+    ) {
+      layoutMode.value = savedLayout
+    }
+  } catch {
+    // игнорируем ограничения доступа к localStorage
+  }
+
   const sp = new URLSearchParams(window.location.search)
   const w = sp.get('window')
   if (w === '5m' || w === '15m' || w === '1h' || w === '24h') {
@@ -117,6 +141,10 @@ function readUrlState() {
   const u = sp.get('unit')
   if (u === 'rpm' || u === 'rps') {
     rateUnit.value = u
+  }
+  const lay = sp.get('layout')
+  if (lay === 'flow' || lay === 'hubs' || lay === 'domains' || lay === 'ego') {
+    layoutMode.value = lay
   }
   const c = sp.get('caller') || ''
   const t = sp.get('target') || ''
@@ -144,6 +172,7 @@ function readUrlState() {
     }
   } else if (n) {
     selectedNode.value = n
+    egoFocusNode.value = n
   }
 }
 
@@ -152,6 +181,7 @@ function syncUrlState() {
   const sp = new URLSearchParams()
   if (windowVal.value !== '1h') sp.set('window', windowVal.value)
   if (rateUnit.value !== 'rpm') sp.set('unit', rateUnit.value)
+  if (layoutMode.value !== 'flow') sp.set('layout', layoutMode.value)
   if (selectedCaller.value && selectedTarget.value) {
     sp.set('caller', selectedCaller.value)
     sp.set('target', selectedTarget.value)
@@ -165,6 +195,21 @@ function syncUrlState() {
   if (window.location.pathname + window.location.search !== nextUrl) {
     window.history.replaceState({}, '', nextUrl)
   }
+}
+
+function setLayoutMode(mode: LayoutMode) {
+  if (layoutMode.value === mode) return
+  layoutMode.value = mode
+  if (mode === 'ego' && selectedNode.value) {
+    egoFocusNode.value = selectedNode.value
+  }
+  resetGraphView()
+  try {
+    window.localStorage.setItem(LAYOUT_STORAGE_KEY, mode)
+  } catch {
+    // игнорируем ограничения доступа к localStorage
+  }
+  syncUrlState()
 }
 
 function resolveSeriesParams(): URLSearchParams {
@@ -463,25 +508,61 @@ function resolveEdgeColor(e: MonitoringEdge): string {
   return e.protocol === 'grpc' ? '#8b5cf6' : '#3b82f6'
 }
 
-// ── Слоистая DAG-раскладка (Sugiyama + Barycenter) ──────
+// ── Раскладки графа и динамическая 4-сторонняя трассировка дуг ──────
+
+interface DagZoneView {
+  x: number
+  y: number
+  w: number
+  h: number
+  label: string
+  color: string
+}
+
+interface DagHaloView {
+  cx: number
+  cy: number
+  r: number
+}
+
+interface DagDomainBoxView {
+  id: string
+  title: string
+  rpsText: string
+  color: string
+  collapsed: boolean
+  x: number
+  y: number
+  w: number
+  h: number
+}
 
 interface DagNodeView {
   name: string
   shortName: string
   title: string
   badge: string
-  badgeTone: 'k8s' | 'ext' | 'caller'
+  badgeW: number
+  badgeTone: 'k8s' | 'ext' | 'caller' | 'hub'
   layer: number
   x: number
   y: number
+  w: number
+  h: number
   inRps: number
   outRps: number
   errRate: number
   p95Ms: number
   inCount: number
   outCount: number
+  callerCount: number
+  targetCount: number
   statusColor: string
   critical: boolean
+  isHub: boolean
+  isDomainSummary?: boolean
+  domainId?: string
+  memberNames?: string[]
   subText: string
   errText: string
 }
@@ -490,6 +571,12 @@ interface DagEdgeView {
   key: string
   pairKey: string
   edge: MonitoringEdge
+  rawEdges?: MonitoringEdge[]
+  isAggregated?: boolean
+  srcDomainId?: string
+  dstDomainId?: string
+  srcSide: PortSide
+  dstSide: PortSide
   path: string
   labelX: number
   labelY: number
@@ -502,15 +589,344 @@ interface DagEdgeView {
   isBackEdge: boolean
   targetDotX: number
   targetDotY: number
+  arrowPoints: string
 }
 
+interface NodeAcc {
+  name: string
+  inRps: number
+  outRps: number
+  inErrRps: number
+  outErrRps: number
+  maxInP95: number
+  maxOutP95: number
+  inCount: number
+  outCount: number
+  callers: Set<string>
+  targets: Set<string>
+}
+
+interface DomainSpec {
+  id: string
+  title: string
+  macroCol: 0 | 1 | 2
+  color: string
+}
+
+const KNOWN_DOMAINS: Array<DomainSpec & { match: (name: string, acc: NodeAcc, meta?: MonitoringNode) => boolean }> = [
+  {
+    id: 'gateway',
+    title: 'Вход и шлюзы',
+    macroCol: 0,
+    color: '#3b82f6',
+    match: (n, acc, meta) =>
+      n.includes('gateway') ||
+      n.startsWith('ruto') ||
+      n === 'ingress' ||
+      n === 'unknown' ||
+      (!meta?.registered && acc.inCount === 0),
+  },
+  {
+    id: 'partners',
+    title: 'Маркетплейсы и партнёры',
+    macroCol: 0,
+    color: '#f43f5e',
+    match: (n) =>
+      n.startsWith('mb-broker') ||
+      n.startsWith('partner') ||
+      n.startsWith('kaspi') ||
+      n.startsWith('yandex-retail'),
+  },
+  {
+    id: 'catalog',
+    title: 'Витрина и каталог',
+    macroCol: 1,
+    color: '#10b981',
+    match: (n) =>
+      ['cerebro', 'nsi', 'price', 'price-tags', 'loyalty', 'superapp', 'superapp-admin', 'cross-sell'].includes(n) ||
+      n.startsWith('promos') ||
+      n.startsWith('cart-seller') ||
+      n.startsWith('review') ||
+      n.startsWith('mdm'),
+  },
+  {
+    id: 'orders',
+    title: 'Заказы и чеки',
+    macroCol: 1,
+    color: '#06b6d4',
+    match: (n) =>
+      ['ocenter', 'oms', 'cart-order-center', 'receipt', 'webkassa', 'store', 'gcert'].includes(n),
+  },
+  {
+    id: 'delivery',
+    title: 'Доставка и логистика',
+    macroCol: 1,
+    color: '#8b5cf6',
+    match: (n) =>
+      ['caravan', 'wms', 'dms', 'pickup', 'installations'].includes(n) ||
+      n.startsWith('courier') ||
+      n.startsWith('delivery') ||
+      n.startsWith('dpm'),
+  },
+  {
+    id: 'payments',
+    title: 'Платежи и кредиты',
+    macroCol: 1,
+    color: '#14b8a6',
+    match: (n) =>
+      !n.includes('jwts') &&
+      (n.startsWith('payment') ||
+        n.startsWith('acquiring') ||
+        n.startsWith('link-pay') ||
+        n.startsWith('credit-broker')),
+  },
+  {
+    id: 'corp_ai',
+    title: 'Корп и AI',
+    macroCol: 1,
+    color: '#ec4899',
+    match: (n) =>
+      n.startsWith('corp') ||
+      n.startsWith('rag-') ||
+      n.startsWith('ai-') ||
+      n.includes('-mcp') ||
+      n.startsWith('ml-') ||
+      n.startsWith('cart-edu') ||
+      ['esign', 'gov-proxy', 'service-desk', 'taskly', 'employee', 'atlas', 'bum', 'care-x'].includes(n),
+  },
+  {
+    id: 'erp',
+    title: 'Ядро 1С / ERP',
+    macroCol: 2,
+    color: '#f59e0b',
+    match: (n) => n.startsWith('onec') || n.startsWith('1c') || n.startsWith('erp'),
+  },
+  {
+    id: 'auth',
+    title: 'Auth / IAM',
+    macroCol: 2,
+    color: '#6366f1',
+    match: (n) =>
+      n.startsWith('auth') ||
+      n.startsWith('keycloak') ||
+      n.includes('jwts') ||
+      ['otp', 'account'].includes(n),
+  },
+  {
+    id: 'infra',
+    title: 'Инфраструктура (S3 / Push)',
+    macroCol: 2,
+    color: '#64748b',
+    match: (n) =>
+      n.startsWith('s3-') ||
+      n.startsWith('notifire') ||
+      n.startsWith('sms') ||
+      n.startsWith('kafka') ||
+      ['mail', 'airo', 'shlink', 'sentinel', 'loupe', 'eye', 'ota'].includes(n),
+  },
+]
+
+const PREFIX_PALETTE = ['#38bdf8', '#a78bfa', '#34d399', '#fb7185', '#fbbf24', '#2dd4bf']
+
+function portNormal(side: PortSide): { nx: number; ny: number } {
+  switch (side) {
+    case 'right':
+      return { nx: 1, ny: 0 }
+    case 'left':
+      return { nx: -1, ny: 0 }
+    case 'bottom':
+      return { nx: 0, ny: 1 }
+    case 'top':
+      return { nx: 0, ny: -1 }
+  }
+}
+
+function portAnchor(box: { x: number; y: number; w: number; h: number }, side: PortSide, offset = 0): { x: number; y: number } {
+  switch (side) {
+    case 'right':
+      return { x: box.x + box.w, y: box.y + box.h / 2 + offset }
+    case 'left':
+      return { x: box.x, y: box.y + box.h / 2 + offset }
+    case 'bottom':
+      return { x: box.x + box.w / 2 + offset, y: box.y + box.h }
+    case 'top':
+      return { x: box.x + box.w / 2 + offset, y: box.y }
+  }
+}
+
+function cubicAt(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const mt = 1 - t
+  return mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3
+}
+
+function pointHitsBox(
+  px: number,
+  py: number,
+  box: { x: number; y: number; w: number; h: number },
+  pad: number,
+): boolean {
+  return (
+    px >= box.x - pad &&
+    px <= box.x + box.w + pad &&
+    py >= box.y - pad &&
+    py <= box.y + box.h + pad
+  )
+}
+
+function chooseBestPortSides(
+  src: DagNodeView,
+  dst: DagNodeView,
+  allNodes: DagNodeView[],
+): { srcSide: PortSide; dstSide: PortSide; isSameSideArc: boolean } {
+  const sides: PortSide[] = ['right', 'left', 'bottom', 'top']
+  const sampleTs = [0.18, 0.36, 0.5, 0.64, 0.82]
+
+  let bestSrc: PortSide = 'right'
+  let bestDst: PortSide = 'left'
+  let bestSameArc = false
+  let bestCost = Number.POSITIVE_INFINITY
+
+  for (const s1 of sides) {
+    for (const s2 of sides) {
+      if (s1 === s2 && s1 !== 'bottom' && s1 !== 'top') continue
+
+      const p1 = portAnchor(src, s1, 0)
+      const p2 = portAnchor(dst, s2, 0)
+      const n1 = portNormal(s1)
+      const n2 = portNormal(s2)
+      const vx = p2.x - p1.x
+      const vy = p2.y - p1.y
+      const dist = Math.max(1, Math.hypot(vx, vy))
+
+      let c1x = 0
+      let c1y = 0
+      let c2x = 0
+      let c2y = 0
+      let cost = 0
+      const sameArc = s1 === s2
+
+      if (sameArc) {
+        const arcOffset = s1 === 'bottom' ? 56 : -56
+        const arcY =
+          s1 === 'bottom'
+            ? Math.max(p1.y, p2.y) + arcOffset
+            : Math.min(p1.y, p2.y) + arcOffset
+        c1x = p1.x
+        c1y = arcY
+        c2x = p2.x
+        c2y = arcY
+        cost = dist * 1.15 + (s1 === 'bottom' ? 165 : 175)
+      } else {
+        const ux = vx / dist
+        const uy = vy / dist
+        const align1 = n1.nx * ux + n1.ny * uy
+        const align2 = -(n2.nx * ux + n2.ny * uy)
+
+        let cLen1 = 44
+        let cLen2 = 44
+        if (n1.nx !== 0 && n2.nx !== 0) {
+          cLen1 = Math.min(180, Math.max(44, Math.abs(vx) * 0.46))
+          cLen2 = cLen1
+        } else if (n1.ny !== 0 && n2.ny !== 0) {
+          cLen1 = Math.min(165, Math.max(40, Math.abs(vy) * 0.46))
+          cLen2 = cLen1
+        } else {
+          cLen1 = Math.min(155, Math.max(38, Math.abs(n1.nx !== 0 ? vx : vy) * 0.55))
+          cLen2 = Math.min(155, Math.max(38, Math.abs(n2.nx !== 0 ? vx : vy) * 0.55))
+        }
+
+        c1x = p1.x + n1.nx * cLen1
+        c1y = p1.y + n1.ny * cLen1
+        c2x = p2.x + n2.nx * cLen2
+        c2y = p2.y + n2.ny * cLen2
+
+        cost =
+          dist +
+          (1 - align1) * 145 +
+          (1 - align2) * 145 +
+          (align1 < 0.08 ? (0.08 - align1) * 560 : 0) +
+          (align2 < 0.08 ? (0.08 - align2) * 560 : 0) +
+          (s1 === 'top' || s1 === 'bottom' ? 16 : 0) +
+          (s2 === 'top' || s2 === 'bottom' ? 16 : 0)
+      }
+
+      // Проверяем самопересечение с карточками источника/получателя и пересечение чужих карточек
+      let hitSelf = false
+      const hitOthers = new Set<string>()
+      for (const t of sampleTs) {
+        const sx = cubicAt(p1.x, c1x, c2x, p2.x, t)
+        const sy = cubicAt(p1.y, c1y, c2y, p2.y, t)
+        if (pointHitsBox(sx, sy, src, -3) || pointHitsBox(sx, sy, dst, -3)) {
+          hitSelf = true
+        }
+        for (const other of allNodes) {
+          if (other.name === src.name || other.name === dst.name) continue
+          if (pointHitsBox(sx, sy, other, 4)) {
+            hitOthers.add(other.name)
+          }
+        }
+      }
+
+      if (hitSelf) cost += 960
+      cost += hitOthers.size * 230
+
+      if (cost < bestCost) {
+        bestCost = cost
+        bestSrc = s1
+        bestDst = s2
+        bestSameArc = sameArc
+      }
+    }
+  }
+
+  return { srcSide: bestSrc, dstSide: bestDst, isSameSideArc: bestSameArc }
+}
+
+function buildArrowPolygon(tipX: number, tipY: number, dstSide: PortSide): string {
+  const n = portNormal(dstSide)
+  const baseX = tipX + n.nx * 7
+  const baseY = tipY + n.ny * 7
+  const px = -n.ny * 3.9
+  const py = n.nx * 3.9
+  return `${tipX.toFixed(1)},${tipY.toFixed(1)} ${(baseX + px).toFixed(1)},${(baseY + py).toFixed(1)} ${(baseX - px).toFixed(1)},${(baseY - py).toFixed(1)}`
+}
+
+const filteredTopologyEdges = computed<MonitoringEdge[]>(() => {
+  const raw = topology.value?.edges || []
+  if (!hideLowTraffic.value) return raw
+  return raw.filter((e) => e.rps * 60 >= 0.1 || e.error_rate >= 0.05)
+})
+
+const sortedActiveServiceNames = computed<string[]>(() => {
+  const counts = new Map<string, { deg: number; rps: number }>()
+  for (const e of filteredTopologyEdges.value) {
+    const a = counts.get(e.caller) || { deg: 0, rps: 0 }
+    a.deg += 1
+    a.rps += e.rps
+    counts.set(e.caller, a)
+
+    const b = counts.get(e.target) || { deg: 0, rps: 0 }
+    b.deg += 1
+    b.rps += e.rps
+    counts.set(e.target, b)
+  }
+  return Array.from(counts.keys()).sort((x, y) => {
+    const cx = counts.get(x)!
+    const cy = counts.get(y)!
+    return cy.deg - cx.deg || cy.rps - cx.rps || x.localeCompare(y)
+  })
+})
+
 const dagLayout = computed(() => {
-  const edges = topology.value?.edges || []
+  const edges = filteredTopologyEdges.value
   if (edges.length === 0) {
     return {
       width: 960,
       height: 280,
-      layerHeaders: [] as Array<{ x: number; label: string }>,
+      layerHeaders: [] as Array<{ x: number; y?: number; label: string }>,
+      zones: [] as DagZoneView[],
+      halos: [] as DagHaloView[],
+      domainBoxes: [] as DagDomainBoxView[],
       nodes: [] as DagNodeView[],
       links: [] as DagEdgeView[],
     }
@@ -519,18 +935,6 @@ const dagLayout = computed(() => {
   const metaByName = new Map<string, MonitoringNode>()
   for (const n of topology.value?.nodes || []) {
     metaByName.set(n.name, n)
-  }
-
-  interface NodeAcc {
-    name: string
-    inRps: number
-    outRps: number
-    inErrRps: number
-    outErrRps: number
-    maxInP95: number
-    maxOutP95: number
-    inCount: number
-    outCount: number
   }
 
   const accMap = new Map<string, NodeAcc>()
@@ -547,6 +951,8 @@ const dagLayout = computed(() => {
         maxOutP95: 0,
         inCount: 0,
         outCount: 0,
+        callers: new Set<string>(),
+        targets: new Set<string>(),
       }
       accMap.set(name, a)
     }
@@ -560,432 +966,1517 @@ const dagLayout = computed(() => {
     src.outErrRps += e.error_rps
     src.maxOutP95 = Math.max(src.maxOutP95, e.p95_upstream_ms)
     src.outCount += 1
+    if (e.target !== e.caller) src.targets.add(e.target)
 
     dst.inRps += e.rps
     dst.inErrRps += e.error_rps
     dst.maxInP95 = Math.max(dst.maxInP95, e.p95_upstream_ms)
     dst.inCount += 1
+    if (e.caller !== e.target) dst.callers.add(e.caller)
+  }
+
+  const makeNodeView = (
+    name: string,
+    baseX: number,
+    baseY: number,
+    layer: number,
+    isHub = false,
+    hubLabel = '',
+    extraW = 0,
+    extraH = 0,
+  ): DagNodeView => {
+    const acc = accMap.get(name)!
+    const meta = metaByName.get(name)
+    const off = nodeOffsets[name]
+    const w = (isHub ? HUB_W : NODE_W) + extraW
+    const h = (isHub ? HUB_H : NODE_H) + extraH
+    const x = baseX + (off?.dx || 0)
+    const y = baseY + (off?.dy || 0)
+
+    const isPureCaller = acc.inCount === 0
+    const primaryRps = isPureCaller ? acc.outRps : acc.inRps
+    const primaryErr = isPureCaller ? acc.outErrRps : acc.inErrRps
+    const errRate = primaryRps > 0 ? Math.min(primaryErr / primaryRps, 1) : 0
+    const p95Ms = isPureCaller ? acc.maxOutP95 : acc.maxInP95
+
+    let statusColor = '#10b981'
+    let critical = false
+    if (errRate >= 0.05) {
+      statusColor = '#ef4444'
+      critical = !isPureCaller
+    } else if (errRate >= 0.01 || (!isPureCaller && p95Ms >= 1000)) {
+      statusColor = '#f59e0b'
+    } else if (isPureCaller) {
+      statusColor = '#3b82f6'
+    }
+
+    let badge = 'SRC'
+    let badgeTone: 'k8s' | 'ext' | 'caller' | 'hub' = 'caller'
+    if (hubLabel) {
+      badge = hubLabel
+      badgeTone = 'hub'
+    } else if (meta?.registered) {
+      if (meta.kind === 'external') {
+        badge = 'EXT'
+        badgeTone = 'ext'
+      } else {
+        badge = 'K8S'
+        badgeTone = 'k8s'
+      }
+    } else if (!isPureCaller) {
+      badge = 'SVC'
+      badgeTone = 'k8s'
+    }
+
+    const badgeW = Math.max(34, Math.round(badge.length * 6.5 + 12))
+    const maxChars = hubLabel ? 15 : 19
+    const subText = isPureCaller
+      ? `out ${fmtRate(primaryRps, true)}`
+      : `${fmtRate(primaryRps, true)} · ${fmtMs(p95Ms, true)}`
+    const errText = errRate >= 0.001 ? `${(errRate * 100).toFixed(errRate >= 0.1 ? 0 : 1)}%` : ''
+
+    return {
+      name,
+      shortName: truncateText(name, maxChars),
+      title: meta?.title || name,
+      badge,
+      badgeW,
+      badgeTone,
+      layer,
+      x,
+      y,
+      w,
+      h,
+      inRps: acc.inRps,
+      outRps: acc.outRps,
+      errRate,
+      p95Ms,
+      inCount: acc.inCount,
+      outCount: acc.outCount,
+      callerCount: acc.callers.size,
+      targetCount: acc.targets.size,
+      statusColor,
+      critical,
+      isHub,
+      subText,
+      errText,
+    }
+  }
+
+  const buildAcyclicForSet = (names: string[], subEdges: MonitoringEdge[]) => {
+    const ordered = [...names].sort((a, b) => {
+      const na = accMap.get(a)!
+      const nb = accMap.get(b)!
+      const scoreA = (na.inCount === 0 ? 1000 : 0) + (na.outRps - na.inRps)
+      const scoreB = (nb.inCount === 0 ? 1000 : 0) + (nb.outRps - nb.inRps)
+      return scoreB - scoreA || a.localeCompare(b)
+    })
+
+    const forwardAdj = new Map<string, Set<string>>()
+    for (const n of names) forwardAdj.set(n, new Set())
+
+    const canReach = (from: string, goal: string): boolean => {
+      if (from === goal) return true
+      const vis = new Set<string>([from])
+      const q = [from]
+      while (q.length > 0) {
+        const cur = q.shift()!
+        for (const nxt of forwardAdj.get(cur) || []) {
+          if (nxt === goal) return true
+          if (!vis.has(nxt)) {
+            vis.add(nxt)
+            q.push(nxt)
+          }
+        }
+      }
+      return false
+    }
+
+    const sortedE = [...subEdges].sort((a, b) => {
+      const rankDiff = ordered.indexOf(b.target) - ordered.indexOf(a.target)
+      return b.rps - a.rps || rankDiff
+    })
+
+    const backPairs = new Set<string>()
+    for (const e of sortedE) {
+      if (e.caller === e.target || canReach(e.target, e.caller)) {
+        backPairs.add(pairKeyOf(e.caller, e.target))
+      } else {
+        forwardAdj.get(e.caller)!.add(e.target)
+      }
+    }
+    return { forwardAdj, backPairs }
+  }
+
+  const splitConnectedComponents = (names: string[], subEdges: MonitoringEdge[]) => {
+    const undir = new Map<string, Set<string>>()
+    for (const n of names) undir.set(n, new Set())
+    for (const e of subEdges) {
+      if (undir.has(e.caller) && undir.has(e.target)) {
+        undir.get(e.caller)!.add(e.target)
+        undir.get(e.target)!.add(e.caller)
+      }
+    }
+    const vis = new Set<string>()
+    const comps: string[][] = []
+    for (const n of names) {
+      if (vis.has(n)) continue
+      const comp: string[] = []
+      const q = [n]
+      vis.add(n)
+      while (q.length > 0) {
+        const cur = q.shift()!
+        comp.push(cur)
+        for (const nx of undir.get(cur) || []) {
+          if (!vis.has(nx)) {
+            vis.add(nx)
+            q.push(nx)
+          }
+        }
+      }
+      comps.push(comp)
+    }
+    comps.sort((a, b) => b.length - a.length)
+    return { comps, undir }
+  }
+
+  interface EdgeInputItem {
+    edge: MonitoringEdge
+    rawEdges?: MonitoringEdge[]
+    isAggregated?: boolean
+    srcDomainId?: string
+    dstDomainId?: string
+  }
+
+  const buildDynamicLinks = (
+    edgeItems: EdgeInputItem[],
+    nodeByName: Map<string, DagNodeView>,
+    allNodes: DagNodeView[],
+    corridorWaypoints: Map<string, Array<{ x: number; y: number }>> | null,
+    headerH: number,
+    canvasHeight: number,
+    forceShowLabels = false,
+  ): DagEdgeView[] => {
+    const valid = edgeItems.filter(
+      (it) => nodeByName.has(it.edge.caller) && nodeByName.has(it.edge.target),
+    )
+    if (valid.length === 0) return []
+
+    // 1. Выбираем оптимальные грани подключения (right / left / bottom / top) для каждой связи
+    interface ChosenSides {
+      srcSide: PortSide
+      dstSide: PortSide
+      isSameSideArc: boolean
+      waypoints: Array<{ x: number; y: number }> | null
+    }
+    const sideDecision = new Map<string, ChosenSides>()
+
+    interface PortSlot {
+      ek: string
+      role: 'src' | 'dst'
+      oppX: number
+      oppY: number
+    }
+    const slotsByFace = new Map<string, PortSlot[]>()
+    const addFaceSlot = (nodeName: string, side: PortSide, slot: PortSlot) => {
+      const fk = `${nodeName}\0${side}`
+      if (!slotsByFace.has(fk)) slotsByFace.set(fk, [])
+      slotsByFace.get(fk)!.push(slot)
+    }
+
+    for (const it of valid) {
+      const e = it.edge
+      const ek = edgeKeyOf(e.caller, e.target, e.protocol)
+      const src = nodeByName.get(e.caller)!
+      const dst = nodeByName.get(e.target)!
+
+      if (e.caller === e.target) {
+        sideDecision.set(ek, {
+          srcSide: 'top',
+          dstSide: 'top',
+          isSameSideArc: true,
+          waypoints: null,
+        })
+        continue
+      }
+
+      const offSrc = nodeOffsets[e.caller]
+      const offDst = nodeOffsets[e.target]
+      const manuallyMoved =
+        (offSrc ? Math.hypot(offSrc.dx, offSrc.dy) > 8 : false) ||
+        (offDst ? Math.hypot(offDst.dx, offDst.dy) > 8 : false)
+
+      const wps = !manuallyMoved && corridorWaypoints ? corridorWaypoints.get(ek) || null : null
+      if (wps && wps.length > 0 && src.x + src.w < wps[0]!.x && wps[wps.length - 1]!.x < dst.x) {
+        sideDecision.set(ek, {
+          srcSide: 'right',
+          dstSide: 'left',
+          isSameSideArc: false,
+          waypoints: wps,
+        })
+        addFaceSlot(src.name, 'right', {
+          ek,
+          role: 'src',
+          oppX: wps[0]!.x,
+          oppY: wps[0]!.y,
+        })
+        addFaceSlot(dst.name, 'left', {
+          ek,
+          role: 'dst',
+          oppX: wps[wps.length - 1]!.x,
+          oppY: wps[wps.length - 1]!.y,
+        })
+      } else {
+        const chosen = chooseBestPortSides(src, dst, allNodes)
+        sideDecision.set(ek, {
+          srcSide: chosen.srcSide,
+          dstSide: chosen.dstSide,
+          isSameSideArc: chosen.isSameSideArc,
+          waypoints: null,
+        })
+        addFaceSlot(src.name, chosen.srcSide, {
+          ek,
+          role: 'src',
+          oppX: dst.x + dst.w / 2,
+          oppY: dst.y + dst.h / 2,
+        })
+        addFaceSlot(dst.name, chosen.dstSide, {
+          ek,
+          role: 'dst',
+          oppX: src.x + src.w / 2,
+          oppY: src.y + src.h / 2,
+        })
+      }
+    }
+
+    // 2. Равномерно распределяем точки крепления вдоль каждой из 4 сторон карточки
+    const srcOffsetMap = new Map<string, number>()
+    const dstOffsetMap = new Map<string, number>()
+
+    for (const [fk, list] of slotsByFace.entries()) {
+      const sepIdx = fk.indexOf('\0')
+      const nodeName = fk.slice(0, sepIdx)
+      const side = fk.slice(sepIdx + 1) as PortSide
+      const node = nodeByName.get(nodeName)!
+      const isVerticalFace = side === 'left' || side === 'right'
+
+      list.sort((a, b) => {
+        if (isVerticalFace) {
+          return a.oppY - b.oppY || a.oppX - b.oppX || a.ek.localeCompare(b.ek)
+        }
+        return a.oppX - b.oppX || a.oppY - b.oppY || a.ek.localeCompare(b.ek)
+      })
+
+      const maxSpan = isVerticalFace ? Math.max(12, node.h - 22) : Math.max(24, node.w - 40)
+      const step = isVerticalFace ? 7.5 : 15
+      const span = Math.min(maxSpan, (list.length - 1) * step)
+
+      list.forEach((slot, i) => {
+        const off = list.length <= 1 ? 0 : -span / 2 + (i / (list.length - 1)) * span
+        if (slot.role === 'src') srcOffsetMap.set(slot.ek, off)
+        else dstOffsetMap.set(slot.ek, off)
+      })
+    }
+
+    // Считаем параллельные и встречные рёбра между одной неупорядоченной парой узлов
+    const unordCounts = new Map<string, number>()
+    for (const it of valid) {
+      const e = it.edge
+      const uk = e.caller < e.target ? `${e.caller}\0${e.target}` : `${e.target}\0${e.caller}`
+      unordCounts.set(uk, (unordCounts.get(uk) || 0) + 1)
+    }
+    const unordSeen = new Map<string, number>()
+
+    const maxRps = Math.max(...valid.map((it) => it.edge.rps), 0.0001)
+    const logMax = Math.log1p(maxRps * 3600)
+    const rpsSorted = [...valid].map((it) => it.edge.rps).sort((a, b) => b - a)
+    const autoRpsCutoff = valid.length > 16 ? (rpsSorted[11] ?? 0) : 0
+
+    const links: DagEdgeView[] = valid.map((it) => {
+      const e = it.edge
+      const ek = edgeKeyOf(e.caller, e.target, e.protocol)
+      const pk = pairKeyOf(e.caller, e.target)
+      const uk = e.caller < e.target ? `${e.caller}\0${e.target}` : `${e.target}\0${e.caller}`
+      const countInPair = unordCounts.get(uk) || 1
+      const idxInPair = unordSeen.get(uk) || 0
+      unordSeen.set(uk, idxInPair + 1)
+
+      const src = nodeByName.get(e.caller)!
+      const dst = nodeByName.get(e.target)!
+      const dec = sideDecision.get(ek)!
+      const multiBend = countInPair > 1 ? (idxInPair - (countInPair - 1) / 2) * 24 : 0
+
+      let path = ''
+      let labelX = 0
+      let labelY = 0
+      let tipX = 0
+      let tipY = 0
+      let isBack = false
+
+      if (e.caller === e.target) {
+        const x1 = src.x + src.w - 30
+        const x2 = src.x + 30
+        const loopY = src.y - 44
+        tipX = x2
+        tipY = src.y
+        path = `M ${x1.toFixed(1)} ${src.y.toFixed(1)} C ${(x1 + 28).toFixed(1)} ${loopY.toFixed(1)}, ${(x2 - 28).toFixed(1)} ${loopY.toFixed(1)}, ${x2.toFixed(1)} ${(src.y - 2.5).toFixed(1)}`
+        labelX = src.x + src.w / 2
+        labelY = loopY + 8
+        isBack = true
+      } else if (dec.waypoints && dec.waypoints.length > 0) {
+        const p1 = portAnchor(src, 'right', srcOffsetMap.get(ek) || 0)
+        const p2 = portAnchor(dst, 'left', dstOffsetMap.get(ek) || 0)
+        tipX = p2.x
+        tipY = p2.y
+        const endLine = { x: p2.x - 3, y: p2.y }
+        const pts = [p1, ...dec.waypoints, endLine]
+        let d = `M ${pts[0]!.x.toFixed(1)} ${pts[0]!.y.toFixed(1)}`
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i]!
+          const b = pts[i + 1]!
+          const dx = (b.x - a.x) * 0.46
+          d += ` C ${(a.x + dx).toFixed(1)} ${(a.y + multiBend * 0.4).toFixed(1)}, ${(b.x - dx).toFixed(1)} ${(b.y + multiBend * 0.4).toFixed(1)}, ${b.x.toFixed(1)} ${b.y.toFixed(1)}`
+        }
+        path = d
+        const midWp = dec.waypoints[Math.floor(dec.waypoints.length / 2)]!
+        labelX = midWp.x
+        labelY = midWp.y
+      } else {
+        const p1 = portAnchor(src, dec.srcSide, srcOffsetMap.get(ek) || 0)
+        const p2 = portAnchor(dst, dec.dstSide, dstOffsetMap.get(ek) || 0)
+        const n1 = portNormal(dec.srcSide)
+        const n2 = portNormal(dec.dstSide)
+        tipX = p2.x
+        tipY = p2.y
+
+        // Отступаем 3px по внешней нормали, чтобы линия заканчивалась ровно в основании стрелки
+        const endX = p2.x + n2.nx * 3
+        const endY = p2.y + n2.ny * 3
+        const vx = endX - p1.x
+        const vy = endY - p1.y
+        const dist = Math.max(1, Math.hypot(vx, vy))
+
+        let cx1 = 0
+        let cy1 = 0
+        let cx2 = 0
+        let cy2 = 0
+
+        if (dec.isSameSideArc) {
+          isBack = true
+          const dir = dec.srcSide === 'bottom' ? 1 : -1
+          const arcY =
+            dec.srcSide === 'bottom'
+              ? Math.max(p1.y, endY) + 56 + Math.abs(multiBend)
+              : Math.min(p1.y, endY) - 56 - Math.abs(multiBend)
+          cx1 = p1.x + dir * 6
+          cy1 = arcY
+          cx2 = endX - dir * 6
+          cy2 = arcY
+        } else {
+          let cLen1 = 44
+          let cLen2 = 44
+          if (n1.nx !== 0 && n2.nx !== 0) {
+            cLen1 = Math.min(185, Math.max(44, Math.abs(vx) * 0.46))
+            cLen2 = cLen1
+          } else if (n1.ny !== 0 && n2.ny !== 0) {
+            cLen1 = Math.min(165, Math.max(40, Math.abs(vy) * 0.46))
+            cLen2 = cLen1
+          } else {
+            cLen1 = Math.min(155, Math.max(38, Math.abs(n1.nx !== 0 ? vx : vy) * 0.55))
+            cLen2 = Math.min(155, Math.max(38, Math.abs(n2.nx !== 0 ? vx : vy) * 0.55))
+          }
+          const perpX = -vy / dist
+          const perpY = vx / dist
+          cx1 = p1.x + n1.nx * cLen1 + perpX * multiBend
+          cy1 = p1.y + n1.ny * cLen1 + perpY * multiBend
+          cx2 = endX + n2.nx * cLen2 + perpX * multiBend
+          cy2 = endY + n2.ny * cLen2 + perpY * multiBend
+        }
+
+        path = `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} C ${cx1.toFixed(1)} ${cy1.toFixed(1)}, ${cx2.toFixed(1)} ${cy2.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`
+
+        let t = 0.5
+        if (countInPair > 1) {
+          t = idxInPair % 2 === 0 ? 0.42 : 0.58
+        } else if (Math.abs(vy) > 80) {
+          t = p1.y < endY ? 0.44 : 0.56
+        }
+        labelX = cubicAt(p1.x, cx1, cx2, endX, t)
+        labelY = cubicAt(p1.y, cy1, cy2, endY, t)
+      }
+
+      const normWeight = logMax > 0 ? Math.log1p(e.rps * 3600) / logMax : 0.3
+      const strokeW = Number((1.7 + normWeight * 3.6).toFixed(2))
+      const flowDur = `${Math.max(0.75, 2.7 - normWeight * 1.75).toFixed(2)}s`
+
+      const latPart = e.p95_upstream_ms > 0 ? ` · ${fmtMs(e.p95_upstream_ms, true)}` : ''
+      const labelText = `${fmtRate(e.rps, true)}${latPart}`
+      const labelW = Math.max(Math.round(labelText.length * 6.5 + 18), 78)
+
+      const important = forceShowLabels || e.error_rate >= 0.01 || e.rps >= autoRpsCutoff
+      const showLabel =
+        labelMode.value === 'all' ? true : labelMode.value === 'none' ? false : important
+
+      return {
+        key: ek,
+        pairKey: pk,
+        edge: e,
+        rawEdges: it.rawEdges,
+        isAggregated: it.isAggregated,
+        srcDomainId: it.srcDomainId,
+        dstDomainId: it.dstDomainId,
+        srcSide: dec.srcSide,
+        dstSide: dec.dstSide,
+        path,
+        labelX,
+        labelY,
+        labelW,
+        labelText,
+        showLabel,
+        strokeW,
+        color: resolveEdgeColor(e),
+        flowDur,
+        isBackEdge: isBack,
+        targetDotX: tipX,
+        targetDotY: tipY,
+        arrowPoints: buildArrowPolygon(tipX, tipY, dec.dstSide),
+      }
+    })
+
+    // Анти-коллизия капсул подписей на дугах
+    for (let pass = 0; pass < 4; pass++) {
+      for (let i = 0; i < links.length; i++) {
+        const a = links[i]!
+        if (!a.showLabel) continue
+        for (let j = i + 1; j < links.length; j++) {
+          const b = links[j]!
+          if (!b.showLabel) continue
+          if (Math.abs(a.labelX - b.labelX) < (a.labelW + b.labelW) / 2 + 6) {
+            const dy = b.labelY - a.labelY
+            if (Math.abs(dy) < 23) {
+              const shift = (23 - Math.abs(dy)) / 2
+              const dir = dy >= 0 ? 1 : -1
+              a.labelY = Math.max(headerH + 12, Math.min(canvasHeight - 14, a.labelY - dir * shift))
+              b.labelY = Math.max(headerH + 12, Math.min(canvasHeight - 14, b.labelY + dir * shift))
+            }
+          }
+        }
+      }
+    }
+
+    return links
   }
 
   const allNames = Array.from(accMap.keys())
 
-  // Сортируем кандидатов для ациклической ориентации (источники раньше стоков)
-  const orderedForDag = [...allNames].sort((a, b) => {
-    const na = accMap.get(a)!
-    const nb = accMap.get(b)!
-    const scoreA = (na.inCount === 0 ? 1000 : 0) + (na.outRps - na.inRps)
-    const scoreB = (nb.inCount === 0 ? 1000 : 0) + (nb.outRps - nb.inRps)
-    return scoreB - scoreA || a.localeCompare(b)
-  })
+  // ── РЕЖИМ 1: Умный Поток (Ролевой DAG + Зона Хабов + Коридоры + Островки) ──
+  if (layoutMode.value === 'flow') {
+    const { comps } = splitConnectedComponents(allNames, edges)
+    const mainNames: string[] = []
+    const islandComps: string[][] = []
+    comps.forEach((c, idx) => {
+      if (idx === 0 || c.length >= 4) mainNames.push(...c)
+      else islandComps.push(c)
+    })
 
-  // Строим DAG без циклов (greedy cycle removal)
-  const forwardAdj = new Map<string, Set<string>>()
-  for (const name of allNames) forwardAdj.set(name, new Set())
+    const mainSet = new Set(mainNames)
+    const mainEdges = edges.filter((e) => mainSet.has(e.caller) && mainSet.has(e.target))
+    const { forwardAdj, backPairs } = buildAcyclicForSet(mainNames, mainEdges)
 
-  const canReach = (from: string, goal: string): boolean => {
-    if (from === goal) return true
-    const visited = new Set<string>([from])
-    const queue = [from]
-    while (queue.length > 0) {
-      const cur = queue.shift()!
-      for (const nxt of forwardAdj.get(cur) || []) {
-        if (nxt === goal) return true
-        if (!visited.has(nxt)) {
-          visited.add(nxt)
-          queue.push(nxt)
-        }
+    const hubThreshold = mainNames.length > 22 ? 3 : 2
+    const isHubSet = new Set<string>()
+    for (const n of mainNames) {
+      const a = accMap.get(n)!
+      if (a.callers.size >= hubThreshold && (a.outCount === 0 || a.callers.size >= 3)) {
+        isHubSet.add(n)
       }
     }
-    return false
+
+    const inAdj = new Map<string, string[]>()
+    for (const n of mainNames) inAdj.set(n, [])
+    for (const [u, outs] of forwardAdj.entries()) {
+      for (const v of outs) inAdj.get(v)!.push(u)
+    }
+
+    const depthMemo = new Map<string, number>()
+    const calcDepth = (u: string): number => {
+      const cached = depthMemo.get(u)
+      if (cached !== undefined) return cached
+      const ins = inAdj.get(u) || []
+      if (ins.length === 0) {
+        depthMemo.set(u, 0)
+        return 0
+      }
+      let best = 0
+      for (const p of ins) best = Math.max(best, calcDepth(p) + 1)
+      depthMemo.set(u, best)
+      return best
+    }
+    for (const n of mainNames) calcDepth(n)
+
+    const maxLayer = Math.max(...Array.from(depthMemo.values()), mainNames.length > 1 ? 1 : 0)
+    const layerBy = new Map<string, number>()
+    for (const n of mainNames) {
+      const a = accMap.get(n)!
+      let l = depthMemo.get(n) || 0
+      if (isHubSet.has(n) && a.outCount === 0) {
+        l = maxLayer
+      }
+      layerBy.set(n, l)
+    }
+
+    interface ColSlot {
+      kind: 'node' | 'dummy'
+      id: string
+    }
+    const colItems: ColSlot[][] = Array.from({ length: maxLayer + 1 }, () => [])
+    for (const n of mainNames) {
+      colItems[layerBy.get(n)!]!.push({ kind: 'node', id: n })
+    }
+
+    const dummyChainByEdge = new Map<string, string[]>()
+    for (const e of mainEdges) {
+      if (e.caller === e.target || backPairs.has(pairKeyOf(e.caller, e.target))) continue
+      const ek = edgeKeyOf(e.caller, e.target, e.protocol)
+      const l1 = layerBy.get(e.caller)!
+      const l2 = layerBy.get(e.target)!
+      if (l2 - l1 > 1) {
+        const chain: string[] = []
+        for (let ml = l1 + 1; ml < l2; ml++) {
+          const did = `dummy:${ek}:${ml}`
+          colItems[ml]!.push({ kind: 'dummy', id: did })
+          chain.push(did)
+        }
+        dummyChainByEdge.set(ek, chain)
+      }
+    }
+
+    for (const col of colItems) {
+      col.sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === 'node' ? -1 : 1
+        if (a.kind === 'node' && b.kind === 'node') {
+          const ha = isHubSet.has(a.id) ? 1 : 0
+          const hb = isHubSet.has(b.id) ? 1 : 0
+          if (ha !== hb) return hb - ha
+          const na = accMap.get(a.id)!
+          const nb = accMap.get(b.id)!
+          return nb.inRps + nb.outRps - (na.inRps + na.outRps) || a.id.localeCompare(b.id)
+        }
+        return 0
+      })
+    }
+
+    const segNeighbors = new Map<string, Array<{ nb: string; w: number }>>()
+    const addSeg = (u: string, v: string, w: number) => {
+      if (!segNeighbors.has(u)) segNeighbors.set(u, [])
+      if (!segNeighbors.has(v)) segNeighbors.set(v, [])
+      segNeighbors.get(u)!.push({ nb: v, w })
+      segNeighbors.get(v)!.push({ nb: u, w })
+    }
+    for (const e of mainEdges) {
+      if (e.caller === e.target || backPairs.has(pairKeyOf(e.caller, e.target))) continue
+      const ek = edgeKeyOf(e.caller, e.target, e.protocol)
+      const w = 1 + Math.log1p(e.rps * 60)
+      const chain = dummyChainByEdge.get(ek)
+      if (!chain) {
+        addSeg(e.caller, e.target, w)
+      } else {
+        let prev = e.caller
+        for (const did of chain) {
+          addSeg(prev, did, w * 1.4)
+          prev = did
+        }
+        addSeg(prev, e.target, w * 1.4)
+      }
+    }
+
+    const itemPos = new Map<string, number>()
+    const refreshPos = () => {
+      for (const col of colItems) {
+        const denom = Math.max(col.length - 1, 1)
+        col.forEach((it, idx) => {
+          itemPos.set(it.id, col.length === 1 ? 0.5 : idx / denom)
+        })
+      }
+    }
+    refreshPos()
+
+    for (let sw = 0; sw < 8; sw++) {
+      const ltr = sw % 2 === 0
+      const startL = ltr ? 1 : maxLayer - 1
+      const endL = ltr ? maxLayer : 0
+      const stepL = ltr ? 1 : -1
+      for (let l = startL; ltr ? l <= endL : l >= endL; l += stepL) {
+        const col = colItems[l]!
+        const bary = new Map<string, number>()
+        col.forEach((it, idx) => {
+          const nbs = segNeighbors.get(it.id) || []
+          let ws = 0
+          let wt = 0
+          for (const seg of nbs) {
+            const p = itemPos.get(seg.nb)
+            if (p !== undefined) {
+              ws += p * seg.w
+              wt += seg.w
+            }
+          }
+          bary.set(it.id, wt > 0 ? ws / wt : idx / Math.max(col.length, 1))
+        })
+        col.sort((a, b) => (bary.get(a.id) || 0) - (bary.get(b.id) || 0))
+        refreshPos()
+      }
+    }
+
+    const numCols = colItems.length
+    const colGap = numCols <= 2 ? 230 : numCols === 3 ? 170 : 140
+    const padX = 34
+    const headerH = 48
+    const rowGap = 16
+    const dummyH = 18
+
+    const colHeights = colItems.map((col) => {
+      let h = 0
+      col.forEach((it, idx) => {
+        if (idx > 0) h += it.kind === 'dummy' ? 8 : rowGap
+        h += it.kind === 'dummy' ? dummyH : isHubSet.has(it.id) ? HUB_H : NODE_H
+      })
+      return h
+    })
+
+    const mainBodyH = Math.max(240, Math.max(...colHeights, 180) + 40)
+    const width = Math.max(840, padX * 2 + numCols * HUB_W + Math.max(0, numCols - 1) * colGap)
+
+    const layerHeaders = colItems.map((_, idx) => {
+      const cx = padX + idx * (HUB_W + colGap) + NODE_W / 2
+      let label = `БИЗНЕС-СЛОЙ ${idx}`
+      if (numCols === 1) label = 'СЕРВИСЫ'
+      else if (idx === 0) label = 'ТОЧКИ ВХОДА / ИНИЦИАТОРЫ'
+      else if (idx === numCols - 1) label = 'ЦЕНТРАЛЬНЫЕ ХАБЫ И СТОКИ'
+      else if (numCols === 3) label = 'БИЗНЕС-СЕРВИСЫ'
+      return { x: cx, y: 22, label }
+    })
+
+    const nodeViews: DagNodeView[] = []
+    const nodeByName = new Map<string, DagNodeView>()
+    const dummyCoords = new Map<string, { x: number; y: number }>()
+    const zones: DagZoneView[] = []
+    const rightHubBaseBoxes: Array<{ x: number; y: number; h: number }> = []
+
+    colItems.forEach((col, ci) => {
+      const totalH = colHeights[ci]!
+      let curY = headerH + (mainBodyH - totalH) / 2
+      const baseX = padX + ci * (HUB_W + colGap)
+
+      col.forEach((it, idx) => {
+        if (idx > 0) curY += it.kind === 'dummy' ? 8 : rowGap
+        if (it.kind === 'dummy') {
+          dummyCoords.set(it.id, { x: baseX + NODE_W / 2, y: curY + dummyH / 2 })
+          curY += dummyH
+        } else {
+          const hub = isHubSet.has(it.id)
+          const acc = accMap.get(it.id)!
+          const nv = makeNodeView(
+            it.id,
+            baseX,
+            curY,
+            ci,
+            hub,
+            hub ? `HUB · ${acc.callers.size}` : '',
+          )
+          if (hub && ci === numCols - 1) {
+            rightHubBaseBoxes.push({ x: baseX, y: curY, h: nv.h })
+          }
+          nodeViews.push(nv)
+          nodeByName.set(it.id, nv)
+          curY += nv.h
+        }
+      })
+    })
+
+    if (rightHubBaseBoxes.length > 0) {
+      const minY = Math.min(...rightHubBaseBoxes.map((b) => b.y)) - 26
+      const maxY = Math.max(...rightHubBaseBoxes.map((b) => b.y + b.h)) + 11
+      const minX = Math.min(...rightHubBaseBoxes.map((b) => b.x)) - 11
+      zones.push({
+        x: minX,
+        y: minY,
+        w: HUB_W + 22,
+        h: maxY - minY,
+        label: 'ЯДРО (ОБЩИЕ СЕРВИСЫ)',
+        color: '#f59e0b',
+      })
+    }
+
+    const waypointsByEdge = new Map<string, Array<{ x: number; y: number }>>()
+    for (const [ek, chain] of dummyChainByEdge.entries()) {
+      waypointsByEdge.set(
+        ek,
+        chain.map((did) => dummyCoords.get(did)!),
+      )
+    }
+
+    let totalHeight = headerH + mainBodyH
+    if (islandComps.length > 0) {
+      const islandTop = totalHeight + 14
+      let curX = padX + 14
+      let curRowY = islandTop + 32
+
+      for (const comp of islandComps) {
+        comp.sort((a, b) => accMap.get(a)!.inCount - accMap.get(b)!.inCount || a.localeCompare(b))
+        const compW = comp.length * NODE_W + (comp.length - 1) * 115
+        if (curX + compW > width - padX && curX > padX + 20) {
+          curX = padX + 14
+          curRowY += NODE_H + 22
+        }
+        comp.forEach((name, idx) => {
+          const nv = makeNodeView(name, curX + idx * (NODE_W + 115), curRowY, idx, false, '')
+          nodeViews.push(nv)
+          nodeByName.set(name, nv)
+        })
+        curX += compW + 52
+      }
+
+      const zoneH = curRowY - islandTop + NODE_H + 14
+      zones.push({
+        x: padX,
+        y: islandTop,
+        w: width - padX * 2,
+        h: zoneH,
+        label: 'ЛОКАЛЬНЫЕ ИЗОЛИРОВАННЫЕ СВЯЗКИ',
+        color: '#64748b',
+      })
+      totalHeight = islandTop + zoneH + 18
+    }
+
+    const links = buildDynamicLinks(
+      edges.map((e) => ({ edge: e })),
+      nodeByName,
+      nodeViews,
+      waypointsByEdge,
+      headerH,
+      totalHeight,
+    )
+
+    return {
+      width,
+      height: totalHeight,
+      layerHeaders,
+      zones,
+      halos: [] as DagHaloView[],
+      domainBoxes: [] as DagDomainBoxView[],
+      nodes: nodeViews,
+      links,
+    }
   }
 
-  const sortedEdgesForDag = [...edges].sort((a, b) => {
-    const rankDiffA = orderedForDag.indexOf(b.target) - orderedForDag.indexOf(a.target)
-    return b.rps - a.rps || rankDiffA
-  })
+  // ── РЕЖИМ 2: Хабы в центре («Созвездия» / Hub-and-Spoke) ──
+  if (layoutMode.value === 'hubs') {
+    const { comps, undir } = splitConnectedComponents(allNames, edges)
+    const mainNames: string[] = []
+    const islands: string[][] = []
+    comps.forEach((c, idx) => {
+      if (idx === 0 || c.length >= 4) mainNames.push(...c)
+      else islands.push(c)
+    })
 
-  const backEdgePairs = new Set<string>()
-  for (const e of sortedEdgesForDag) {
-    if (e.caller === e.target) {
-      backEdgePairs.add(pairKeyOf(e.caller, e.target))
-      continue
+    const scored = mainNames
+      .map((n) => {
+        const a = accMap.get(n)!
+        const deg = undir.get(n)?.size || 0
+        const score = deg * 3 + Math.log1p((a.inRps + a.outRps) * 60)
+        return {
+          name: n,
+          deg,
+          score,
+          flowDir: (a.inCount - a.outCount) / Math.max(deg, 1),
+        }
+      })
+      .sort((a, b) => b.score - a.score)
+
+    const maxHubs = mainNames.length > 25 ? 6 : 4
+    const hubs = scored.filter((s) => s.deg >= 3).slice(0, maxHubs)
+    if (hubs.length === 0 && scored.length > 0) hubs.push(scored[0]!)
+    const hubSet = new Set(hubs.map((h) => h.name))
+    hubs.sort((a, b) => a.flowDir - b.flowDir)
+
+    const baseW = mainNames.length > 25 ? 1340 : 1140
+    const baseH = mainNames.length > 25 ? 800 : 620
+    const cx = baseW / 2
+    const cy = baseH / 2
+
+    const coords = new Map<string, { x: number; y: number }>()
+    const scaleK = Math.max(1, Math.sqrt(mainNames.length / 15))
+    const rx = (hubs.length <= 2 ? 210 : 255) * scaleK
+    const ry = (hubs.length <= 2 ? 50 : 155) * scaleK
+
+    hubs.forEach((h, i) => {
+      let hx = cx
+      let hy = cy
+      if (hubs.length === 2) {
+        hx = cx + (i === 0 ? -rx : rx)
+      } else if (hubs.length === 3) {
+        const pts: Array<[number, number]> = [
+          [cx - rx, cy - 55],
+          [cx - rx * 0.4, cy + 120],
+          [cx + rx * 0.95, cy - 10],
+        ]
+        hx = pts[i]![0]
+        hy = pts[i]![1]
+      } else if (hubs.length > 3) {
+        const t = i / (hubs.length - 1)
+        hx = cx + (t - 0.5) * rx * 2.15
+        const alt = (i % 2 === 0 ? -1 : 1) * (i === 0 || i === hubs.length - 1 ? 0.55 : 1)
+        hy = cy + alt * ry
+      }
+      coords.set(h.name, { x: hx, y: hy })
+    })
+
+    const bridges = mainNames.filter((n) => !hubSet.has(n) && (undir.get(n)?.size || 0) >= 2)
+    const leaves = mainNames.filter((n) => !hubSet.has(n) && (undir.get(n)?.size || 0) <= 1)
+
+    for (let pass = 0; pass < 3; pass++) {
+      bridges.forEach((n, idx) => {
+        const nbs = Array.from(undir.get(n) || []).filter((nb) => coords.has(nb))
+        if (nbs.length > 0) {
+          const mx = nbs.reduce((s, nb) => s + coords.get(nb)!.x, 0) / nbs.length
+          const my = nbs.reduce((s, nb) => s + coords.get(nb)!.y, 0) / nbs.length
+          const jitterY = ((idx % 3) - 1) * 68
+          const pushOut = nbs.length === 1 ? 190 : 0
+          const dirX = mx >= cx ? 1 : -1
+          coords.set(n, { x: mx + pushOut * dirX, y: my + jitterY })
+        }
+      })
     }
-    if (canReach(e.target, e.caller)) {
-      backEdgePairs.add(pairKeyOf(e.caller, e.target))
+    bridges
+      .filter((n) => !coords.has(n))
+      .forEach((n, i) => {
+        coords.set(n, { x: cx, y: cy + (i - 1) * 90 })
+      })
+
+    const leavesByParent = new Map<string, string[]>()
+    for (const n of leaves) {
+      const parent = Array.from(undir.get(n) || [])[0] || hubs[0]?.name || n
+      if (!leavesByParent.has(parent)) leavesByParent.set(parent, [])
+      leavesByParent.get(parent)!.push(n)
+    }
+
+    for (const [parent, list] of leavesByParent.entries()) {
+      const p = coords.get(parent) || { x: cx, y: cy }
+      let vx = p.x - cx
+      let vy = p.y - cy
+      if (Math.hypot(vx, vy) < 20) {
+        vx = -1
+        vy = 0
+      }
+      const baseAngle = Math.atan2(vy, vx)
+      const spread = Math.min(Math.PI * 0.78, Math.max(0.42, (list.length - 1) * 0.34))
+      const dist = 250
+      list.forEach((ln, idx) => {
+        const ang =
+          list.length === 1 ? baseAngle : baseAngle - spread / 2 + (idx / (list.length - 1)) * spread
+        coords.set(ln, {
+          x: p.x + Math.cos(ang) * dist,
+          y: p.y + Math.sin(ang) * (dist * 0.78),
+        })
+      })
+    }
+
+    const activeList = mainNames.map((n) => {
+      const hub = hubSet.has(n)
+      const pt = coords.get(n) || { x: cx, y: cy }
+      return {
+        name: n,
+        isHub: hub,
+        w: hub ? HUB_W : NODE_W,
+        h: hub ? HUB_H : NODE_H,
+        tx: pt.x,
+        ty: pt.y,
+        x: pt.x,
+        y: pt.y,
+      }
+    })
+
+    for (let iter = 0; iter < 110; iter++) {
+      if (iter < 55) {
+        const decay = 1 - iter / 55
+        for (const a of activeList) {
+          const k = (a.isHub ? 0.12 : 0.04) * decay
+          a.x += (a.tx - a.x) * k
+          a.y += (a.ty - a.y) * k
+        }
+      }
+      let moved = false
+      for (let i = 0; i < activeList.length; i++) {
+        for (let j = i + 1; j < activeList.length; j++) {
+          const a = activeList[i]!
+          const b = activeList[j]!
+          const minDx = (a.w + b.w) / 2 + 28
+          const minDy = (a.h + b.h) / 2 + 20
+          const dx = b.x - a.x
+          const dy = b.y - a.y
+          if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
+            moved = true
+            const overlapX = minDx - Math.abs(dx)
+            const overlapY = minDy - Math.abs(dy)
+            const dirX = dx === 0 ? (i % 2 === 0 ? 1 : -1) : dx > 0 ? 1 : -1
+            const dirY = dy === 0 ? (i % 2 === 0 ? 1 : -1) : dy > 0 ? 1 : -1
+            if (overlapX < overlapY) {
+              if (a.isHub && !b.isHub) b.x += dirX * overlapX
+              else if (!a.isHub && b.isHub) a.x -= dirX * overlapX
+              else {
+                a.x -= dirX * overlapX * 0.52
+                b.x += dirX * overlapX * 0.52
+              }
+            } else {
+              if (a.isHub && !b.isHub) b.y += dirY * overlapY
+              else if (!a.isHub && b.isHub) a.y -= dirY * overlapY
+              else {
+                a.y -= dirY * overlapY * 0.52
+                b.y += dirY * overlapY * 0.52
+              }
+            }
+          }
+        }
+      }
+      if (iter >= 55 && !moved) break
+    }
+
+    let minX = Number.POSITIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
+    for (const a of activeList) {
+      minX = Math.min(minX, a.x - a.w / 2)
+      maxX = Math.max(maxX, a.x + a.w / 2)
+      minY = Math.min(minY, a.y - a.h / 2)
+      maxY = Math.max(maxY, a.y + a.h / 2)
+    }
+
+    const pad = 42
+    const shiftX = pad - minX
+    const shiftY = pad + 18 - minY
+    const width = Math.max(920, maxX - minX + pad * 2)
+    let totalHeight = Math.max(320, maxY - minY + pad * 2 + 24)
+
+    const nodeViews: DagNodeView[] = []
+    const nodeByName = new Map<string, DagNodeView>()
+    const halos: DagHaloView[] = []
+    const zones: DagZoneView[] = []
+
+    for (const a of activeList) {
+      const deg = undir.get(a.name)?.size || 0
+      const baseX = a.x + shiftX - a.w / 2
+      const baseY = a.y + shiftY - a.h / 2
+      const nv = makeNodeView(
+        a.name,
+        baseX,
+        baseY,
+        0,
+        a.isHub,
+        a.isHub ? `ЯДРО · ${deg}` : '',
+      )
+      if (a.isHub) {
+        halos.push({
+          cx: nv.x + nv.w / 2,
+          cy: nv.y + nv.h / 2,
+          r: Math.max(nv.w, nv.h) * 0.68,
+        })
+      }
+      nodeViews.push(nv)
+      nodeByName.set(a.name, nv)
+    }
+
+    if (islands.length > 0) {
+      const topY = totalHeight + 6
+      let curX = pad + 14
+      let curRowY = topY + 32
+      for (const comp of islands) {
+        comp.sort((a, b) => accMap.get(a)!.inCount - accMap.get(b)!.inCount || a.localeCompare(b))
+        const compW = comp.length * NODE_W + (comp.length - 1) * 110
+        if (curX + compW > width - pad && curX > pad + 20) {
+          curX = pad + 14
+          curRowY += NODE_H + 20
+        }
+        comp.forEach((name, idx) => {
+          const nv = makeNodeView(name, curX + idx * (NODE_W + 110), curRowY, idx, false, '')
+          nodeViews.push(nv)
+          nodeByName.set(name, nv)
+        })
+        curX += compW + 44
+      }
+      const zoneH = curRowY - topY + NODE_H + 14
+      zones.push({
+        x: pad,
+        y: topY,
+        w: width - pad * 2,
+        h: zoneH,
+        label: 'ИЗОЛИРОВАННЫЕ ПАРЫ НА ПЕРИФЕРИИ',
+        color: '#64748b',
+      })
+      totalHeight = topY + zoneH + 18
+    }
+
+    const links = buildDynamicLinks(
+      edges.map((e) => ({ edge: e })),
+      nodeByName,
+      nodeViews,
+      null,
+      38,
+      totalHeight,
+    )
+
+    return {
+      width,
+      height: totalHeight,
+      layerHeaders: [
+        {
+          x: width / 2,
+          y: 22,
+          label: 'ЦЕНТРАЛЬНЫЕ СЕРВИСЫ-ЯДРА В ЦЕНТРЕ · СПУТНИКИ НА ОРБИТАХ',
+        },
+      ],
+      zones,
+      halos,
+      domainBoxes: [] as DagDomainBoxView[],
+      nodes: nodeViews,
+      links,
+    }
+  }
+
+  // ── РЕЖИМ 3: Доменные контуры (сворачиваемые контейнеры) ──
+  if (layoutMode.value === 'domains') {
+    const prefixCounts = new Map<string, number>()
+    for (const n of allNames) {
+      const dash = n.indexOf('-')
+      if (dash > 1) {
+        const pref = n.slice(0, dash)
+        prefixCounts.set(pref, (prefixCounts.get(pref) || 0) + 1)
+      }
+    }
+
+    let dynColorIdx = 0
+    const dynSpecs = new Map<string, DomainSpec>()
+
+    const resolveDomain = (name: string): DomainSpec => {
+      const acc = accMap.get(name)!
+      const meta = metaByName.get(name)
+      for (const kd of KNOWN_DOMAINS) {
+        if (kd.match(name, acc, meta)) return kd
+      }
+      const dash = name.indexOf('-')
+      if (dash > 1) {
+        const pref = name.slice(0, dash)
+        if ((prefixCounts.get(pref) || 0) >= 2) {
+          let spec = dynSpecs.get(pref)
+          if (!spec) {
+            spec = {
+              id: `pref_${pref}`,
+              title: `Контур ${pref.toUpperCase()}`,
+              macroCol: 1,
+              color: PREFIX_PALETTE[dynColorIdx++ % PREFIX_PALETTE.length]!,
+            }
+            dynSpecs.set(pref, spec)
+          }
+          return spec
+        }
+      }
+      if (acc.inCount === 0) {
+        return { id: 'other_src', title: 'Инициаторы вызовов', macroCol: 0, color: '#3b82f6' }
+      }
+      if (acc.callers.size >= 2 && acc.outCount === 0) {
+        return { id: 'other_shared', title: 'Общие сервисы', macroCol: 2, color: '#f59e0b' }
+      }
+      return { id: 'other_biz', title: 'Бизнес-сервисы', macroCol: 1, color: '#64748b' }
+    }
+
+    interface DomainGroup {
+      dom: DomainSpec
+      members: string[]
+      collapsed: boolean
+      boxW: number
+      boxH: number
+      subCols: string[][]
+    }
+
+    const byDom = new Map<string, DomainGroup>()
+    for (const n of allNames) {
+      const d = resolveDomain(n)
+      if (!byDom.has(d.id)) {
+        byDom.set(d.id, {
+          dom: d,
+          members: [],
+          collapsed: Boolean(collapsedDomains[d.id]),
+          boxW: 0,
+          boxH: 0,
+          subCols: [],
+        })
+      }
+      byDom.get(d.id)!.members.push(n)
+    }
+
+    const macroCols: [DomainGroup[], DomainGroup[], DomainGroup[]] = [[], [], []]
+    for (const grp of byDom.values()) {
+      grp.members.sort((a, b) => {
+        const na = accMap.get(a)!
+        const nb = accMap.get(b)!
+        return na.inCount - nb.inCount || nb.inRps + nb.outRps - (na.inRps + na.outRps)
+      })
+      macroCols[grp.dom.macroCol].push(grp)
+    }
+
+    const padX = 34
+    const headerH = 42
+    const domPadX = 16
+    const domHeadH = 34
+    const domPadB = 14
+    const innerColGap = 52
+    const innerRowGap = 12
+    const macroGapX = 135
+
+    const macroWidths: [number, number, number] = [
+      NODE_W + domPadX * 2,
+      NODE_W + domPadX * 2,
+      NODE_W + domPadX * 2,
+    ]
+
+    macroCols.forEach((groups, mIdx) => {
+      for (const grp of groups) {
+        if (grp.collapsed) {
+          grp.boxW = NODE_W + domPadX * 2
+          grp.boxH = NODE_H + 20
+          grp.subCols = []
+        } else {
+          const memberSet = new Set(grp.members)
+          const internalTargets = new Set<string>()
+          for (const e of edges) {
+            if (memberSet.has(e.caller) && memberSet.has(e.target) && e.caller !== e.target) {
+              internalTargets.add(e.target)
+            }
+          }
+          if (internalTargets.size > 0 && grp.members.length > 1) {
+            const left = grp.members.filter((m) => !internalTargets.has(m))
+            const right = grp.members.filter((m) => internalTargets.has(m))
+            grp.subCols = left.length > 0 ? [left, right] : [grp.members]
+          } else {
+            grp.subCols = [grp.members]
+          }
+          const maxRows = Math.max(...grp.subCols.map((c) => c.length), 1)
+          grp.boxW =
+            domPadX * 2 + grp.subCols.length * NODE_W + (grp.subCols.length - 1) * innerColGap
+          grp.boxH = domHeadH + maxRows * NODE_H + (maxRows - 1) * innerRowGap + domPadB
+        }
+        macroWidths[mIdx as 0 | 1 | 2] = Math.max(macroWidths[mIdx as 0 | 1 | 2], grp.boxW)
+      }
+    })
+
+    const activeMacros = ([0, 1, 2] as const).filter((i) => macroCols[i].length > 0)
+    const macroX = new Map<number, number>()
+    let curMacroX = padX
+    for (const i of activeMacros) {
+      macroX.set(i, curMacroX)
+      curMacroX += macroWidths[i] + macroGapX
+    }
+    const width = Math.max(880, curMacroX - macroGapX + padX)
+
+    const macroHeights = activeMacros.map((i) => {
+      const gs = macroCols[i]
+      return gs.reduce((s, g) => s + g.boxH, 0) + Math.max(0, gs.length - 1) * 18
+    })
+    const bodyH = Math.max(260, Math.max(...macroHeights, 220) + 28)
+    const height = headerH + bodyH
+
+    const macroTitles: Record<0 | 1 | 2, string> = {
+      0: 'ВХОД И ВНЕШНИЕ БРОКЕРЫ',
+      1: 'БИЗНЕС-КОНТУРЫ',
+      2: 'ОБЩАЯ ПЛАТФОРМА И ЯДРО',
+    }
+    const layerHeaders = activeMacros.map((i) => ({
+      x: (macroX.get(i) || 0) + macroWidths[i] / 2,
+      y: 22,
+      label: macroTitles[i],
+    }))
+
+    const domainBoxes: DagDomainBoxView[] = []
+    const nodeViews: DagNodeView[] = []
+    const nodeByName = new Map<string, DagNodeView>()
+    const nodeToRep = new Map<string, { repName: string; domainId?: string }>()
+
+    for (const i of activeMacros) {
+      const gs = macroCols[i]
+      const colH = gs.reduce((s, g) => s + g.boxH, 0) + Math.max(0, gs.length - 1) * 18
+      let curY = headerH + (bodyH - colH) / 2
+      const baseX = macroX.get(i) || padX
+
+      for (const grp of gs) {
+        const bx = baseX + (macroWidths[i] - grp.boxW) / 2
+        const by = curY
+
+        let domRps = 0
+        for (const m of grp.members) {
+          const a = accMap.get(m)!
+          domRps += a.inCount === 0 ? a.outRps : a.inRps
+        }
+
+        domainBoxes.push({
+          id: grp.dom.id,
+          title: `${grp.dom.title} (${grp.members.length})`,
+          rpsText: fmtRate(domRps, true),
+          color: grp.dom.color,
+          collapsed: grp.collapsed,
+          x: bx,
+          y: by,
+          w: grp.boxW,
+          h: grp.boxH,
+        })
+
+        if (grp.collapsed) {
+          const repId = `dom:${grp.dom.id}`
+          const off = nodeOffsets[repId]
+          const hasErr = grp.members.some((m) => {
+            const a = accMap.get(m)!
+            const pr = a.inCount === 0 ? a.outRps : a.inRps
+            const pe = a.inCount === 0 ? a.outErrRps : a.inErrRps
+            return pr > 0 && pe / pr >= 0.05
+          })
+          const badge = `${grp.members.length} SVC`
+          const nv: DagNodeView = {
+            name: repId,
+            shortName: truncateText(grp.dom.title, 18),
+            title: `${grp.dom.title}: ${grp.members.join(', ')}`,
+            badge,
+            badgeW: Math.max(38, Math.round(badge.length * 6.5 + 12)),
+            badgeTone: 'hub',
+            layer: i,
+            x: bx + domPadX + (off?.dx || 0),
+            y: by + 10 + (off?.dy || 0),
+            w: NODE_W,
+            h: NODE_H,
+            inRps: domRps,
+            outRps: 0,
+            errRate: hasErr ? 0.1 : 0,
+            p95Ms: 0,
+            inCount: grp.members.length,
+            outCount: 0,
+            callerCount: grp.members.length,
+            targetCount: 0,
+            statusColor: hasErr ? '#ef4444' : grp.dom.color,
+            critical: hasErr,
+            isHub: true,
+            isDomainSummary: true,
+            domainId: grp.dom.id,
+            memberNames: [...grp.members],
+            subText: `Контур свёрнут · ${fmtRate(domRps, true)}`,
+            errText: '',
+          }
+          nodeViews.push(nv)
+          nodeByName.set(repId, nv)
+          for (const m of grp.members) {
+            nodeToRep.set(m, { repName: repId, domainId: grp.dom.id })
+          }
+        } else {
+          grp.subCols.forEach((sc, sci) => {
+            const sx = bx + domPadX + sci * (NODE_W + innerColGap)
+            sc.forEach((m, ri) => {
+              const sy = by + domHeadH + ri * (NODE_H + innerRowGap)
+              const nv = makeNodeView(m, sx, sy, i * 2 + sci, false, '')
+              nodeViews.push(nv)
+              nodeByName.set(m, nv)
+              nodeToRep.set(m, { repName: m })
+            })
+          })
+        }
+
+        curY += grp.boxH + 18
+      }
+    }
+
+    const aggMap = new Map<string, EdgeInputItem>()
+    for (const e of edges) {
+      const cInfo = nodeToRep.get(e.caller)
+      const tInfo = nodeToRep.get(e.target)
+      if (!cInfo || !tInfo || cInfo.repName === tInfo.repName) continue
+
+      const isAgg = Boolean(cInfo.domainId || tInfo.domainId)
+      const k = isAgg
+        ? `${cInfo.repName}\0${tInfo.repName}`
+        : edgeKeyOf(cInfo.repName, tInfo.repName, e.protocol)
+
+      const existing = aggMap.get(k)
+      if (!existing) {
+        aggMap.set(k, {
+          edge: {
+            caller: cInfo.repName,
+            target: tInfo.repName,
+            protocol: e.protocol,
+            rps: e.rps,
+            error_rps: e.error_rps,
+            error_rate: e.error_rate,
+            p50_upstream_ms: e.p50_upstream_ms,
+            p95_upstream_ms: e.p95_upstream_ms,
+            p99_upstream_ms: e.p99_upstream_ms,
+          },
+          rawEdges: [e],
+          isAggregated: isAgg,
+          srcDomainId: cInfo.domainId,
+          dstDomainId: tInfo.domainId,
+        })
+      } else {
+        existing.rawEdges!.push(e)
+        existing.edge.rps += e.rps
+        existing.edge.error_rps += e.error_rps
+        existing.edge.error_rate =
+          existing.edge.rps > 0 ? Math.min(existing.edge.error_rps / existing.edge.rps, 1) : 0
+        existing.edge.p50_upstream_ms = Math.max(existing.edge.p50_upstream_ms, e.p50_upstream_ms)
+        existing.edge.p95_upstream_ms = Math.max(existing.edge.p95_upstream_ms, e.p95_upstream_ms)
+        existing.edge.p99_upstream_ms = Math.max(existing.edge.p99_upstream_ms, e.p99_upstream_ms)
+      }
+    }
+
+    const links = buildDynamicLinks(
+      Array.from(aggMap.values()),
+      nodeByName,
+      nodeViews,
+      null,
+      headerH,
+      height,
+    )
+
+    return {
+      width,
+      height,
+      layerHeaders,
+      zones: [] as DagZoneView[],
+      halos: [] as DagHaloView[],
+      domainBoxes,
+      nodes: nodeViews,
+      links,
+    }
+  }
+
+  // ── РЕЖИМ 4: Фокус на сервисе (Ego-граф на 1–2 шага) ──
+  let center = egoFocusNode.value
+  if (!center || !accMap.has(center)) {
+    if (selectedNode.value && accMap.has(selectedNode.value)) {
+      center = selectedNode.value
     } else {
-      forwardAdj.get(e.caller)!.add(e.target)
+      center = sortedActiveServiceNames.value[0] || allNames[0] || ''
     }
   }
 
-  // Вычисляем расстояние до стока (sink-tightening: короткие связи прижимаются к своим таргетам)
-  const distMemo = new Map<string, number>()
-  const calcDistToSink = (u: string): number => {
-    const cached = distMemo.get(u)
-    if (cached !== undefined) return cached
-    const outs = forwardAdj.get(u)
-    if (!outs || outs.size === 0) {
-      distMemo.set(u, 0)
-      return 0
+  const hop1In = new Set<string>()
+  const hop1Out = new Set<string>()
+  const hop2In = new Set<string>()
+  const hop2Out = new Set<string>()
+
+  for (const e of edges) {
+    if (e.target === center && e.caller !== center) hop1In.add(e.caller)
+    if (e.caller === center && e.target !== center) hop1Out.add(e.target)
+  }
+
+  if (egoHops.value === 2) {
+    for (const e of edges) {
+      if (
+        hop1In.has(e.target) &&
+        e.caller !== center &&
+        !hop1In.has(e.caller) &&
+        !hop1Out.has(e.caller)
+      ) {
+        hop2In.add(e.caller)
+      }
+      if (
+        hop1Out.has(e.caller) &&
+        e.target !== center &&
+        !hop1Out.has(e.target) &&
+        !hop1In.has(e.target)
+      ) {
+        hop2Out.add(e.target)
+      }
     }
-    let best = 0
-    for (const v of outs) {
-      best = Math.max(best, calcDistToSink(v) + 1)
-    }
-    distMemo.set(u, best)
-    return best
   }
 
-  let maxLayer = 0
-  for (const name of allNames) {
-    maxLayer = Math.max(maxLayer, calcDistToSink(name))
-  }
-  if (maxLayer === 0 && allNames.length > 1) {
-    maxLayer = 1
-  }
+  const egoCols = [
+    { list: Array.from(hop2In), title: 'ВХОД (2 ШАГА)', isCenter: false },
+    { list: Array.from(hop1In), title: `КТО ВЫЗЫВАЕТ (${hop1In.size})`, isCenter: false },
+    { list: center ? [center] : [], title: 'ФОКУС-СЕРВИС', isCenter: true },
+    { list: Array.from(hop1Out), title: `КОГО ВЫЗЫВАЕТ (${hop1Out.size})`, isCenter: false },
+    { list: Array.from(hop2Out), title: 'ДАЛЬШЕ (2 ШАГА)', isCenter: false },
+  ].filter((c) => c.list.length > 0)
 
-  const layerByNode = new Map<string, number>()
-  const columns: string[][] = Array.from({ length: maxLayer + 1 }, () => [])
-  for (const name of allNames) {
-    const d = distMemo.get(name) || 0
-    const layer = Math.max(0, maxLayer - d)
-    layerByNode.set(name, layer)
-    columns[layer]!.push(name)
-  }
-
-  // Начальный порядок внутри каждой колонки — по суммарному потоку
-  for (const col of columns) {
-    col.sort((a, b) => {
+  const keepSet = new Set<string>()
+  for (const c of egoCols) {
+    for (const n of c.list) keepSet.add(n)
+    c.list.sort((a, b) => {
       const na = accMap.get(a)!
       const nb = accMap.get(b)!
       return nb.inRps + nb.outRps - (na.inRps + na.outRps) || a.localeCompare(b)
     })
   }
 
-  // Барицентрическая сортировка для минимизации пересечений дуг
-  const posInCol = new Map<string, number>()
-  const refreshPos = () => {
-    for (const col of columns) {
-      const denom = Math.max(col.length - 1, 1)
-      col.forEach((name, idx) => {
-        posInCol.set(name, col.length === 1 ? 0.5 : idx / denom)
-      })
-    }
-  }
-  refreshPos()
-
-  for (let sweep = 0; sweep < 6; sweep++) {
-    const leftToRight = sweep % 2 === 0
-    const startL = leftToRight ? 1 : maxLayer - 1
-    const endL = leftToRight ? maxLayer : 0
-    const stepL = leftToRight ? 1 : -1
-
-    for (let l = startL; leftToRight ? l <= endL : l >= endL; l += stepL) {
-      const col = columns[l]!
-      const bary = new Map<string, number>()
-      col.forEach((name, idx) => {
-        let weightedSum = 0
-        let weightTotal = 0
-        for (const e of edges) {
-          let neighbor = ''
-          if (e.target === name && layerByNode.get(e.caller) !== l) {
-            neighbor = e.caller
-          } else if (e.caller === name && layerByNode.get(e.target) !== l) {
-            neighbor = e.target
-          }
-          if (neighbor) {
-            const distLayers = Math.max(1, Math.abs((layerByNode.get(neighbor) || 0) - l))
-            const w = (1 + Math.log1p(e.rps * 60)) / distLayers
-            weightedSum += (posInCol.get(neighbor) ?? 0.5) * w
-            weightTotal += w
-          }
-        }
-        bary.set(name, weightTotal > 0 ? weightedSum / weightTotal : idx / Math.max(col.length, 1))
-      })
-      col.sort((a, b) => (bary.get(a) || 0) - (bary.get(b) || 0) || a.localeCompare(b))
-      refreshPos()
-    }
-  }
-
-  // Геометрия холста
-  const numCols = columns.length
-  const maxRows = Math.max(...columns.map((c) => c.length), 1)
-  const colGap = numCols <= 2 ? 250 : numCols === 3 ? 175 : 145
-  const padX = 34
-  const headerH = 38
-  const rowGap = maxRows > 8 ? 16 : 22
-  const colStepY = NODE_H + rowGap
-
-  const width = Math.max(820, padX * 2 + numCols * NODE_W + Math.max(0, numCols - 1) * colGap)
-  const bodyH = Math.max(220, maxRows * colStepY + 24)
+  const subEdges = edges.filter((e) => keepSet.has(e.caller) && keepSet.has(e.target))
+  const numCols = Math.max(egoCols.length, 1)
+  const colGap = 175
+  const padX = 42
+  const headerH = 42
+  const rowGap = 18
+  const maxRows = Math.max(...egoCols.map((c) => c.list.length), 1)
+  const bodyH = Math.max(250, maxRows * (NODE_H + rowGap) + 32)
+  const width = Math.max(860, padX * 2 + numCols * HUB_W + Math.max(0, numCols - 1) * colGap)
   const height = headerH + bodyH
 
-  // Заголовки слоёв
-  const layerHeaders = columns.map((_, idx) => {
-    const cx = padX + idx * (NODE_W + colGap) + NODE_W / 2
-    let label = `СЛОЙ ${idx + 1}`
-    if (numCols === 1) label = 'СЕРВИСЫ'
-    else if (idx === 0) label = numCols === 2 ? 'CALLERS (ИСТОЧНИКИ)' : 'ИНИЦИАТОРЫ ЦЕПОЧЕК'
-    else if (idx === numCols - 1) label = 'ЦЕЛЕВЫЕ СЕРВИСЫ'
-    else label = numCols === 3 ? 'ПРОМЕЖУТОЧНЫЕ СЕРВИСЫ' : `ПРОМЕЖУТОЧНЫЙ СЛОЙ ${idx}`
-    return { x: cx, label }
-  })
+  const layerHeaders = egoCols.map((c, idx) => ({
+    x: padX + idx * (HUB_W + colGap) + HUB_W / 2,
+    y: 22,
+    label: c.title,
+  }))
 
-  // Координаты карточек сервисов (с учётом ручного drag-смещения)
   const nodeViews: DagNodeView[] = []
   const nodeByName = new Map<string, DagNodeView>()
+  const halos: DagHaloView[] = []
 
-  columns.forEach((col, colIdx) => {
-    const colTotalH = col.length * NODE_H + Math.max(0, col.length - 1) * rowGap
-    const startY = headerH + (bodyH - colTotalH) / 2
-    const baseX = padX + colIdx * (NODE_W + colGap)
+  egoCols.forEach((c, ci) => {
+    const cardH = c.isCenter ? HUB_H + 4 : NODE_H
+    const totalH = c.list.length * cardH + Math.max(0, c.list.length - 1) * rowGap
+    const startY = headerH + (bodyH - totalH) / 2
+    const colX = padX + ci * (HUB_W + colGap)
 
-    col.forEach((name, rowIdx) => {
-      const acc = accMap.get(name)!
-      const meta = metaByName.get(name)
-      const off = nodeOffsets[name]
-      const x = baseX + (off?.dx || 0)
-      const y = startY + rowIdx * colStepY + (off?.dy || 0)
-
-      const isPureCaller = acc.inCount === 0
-      const primaryRps = isPureCaller ? acc.outRps : acc.inRps
-      const primaryErr = isPureCaller ? acc.outErrRps : acc.inErrRps
-      const errRate = primaryRps > 0 ? Math.min(primaryErr / primaryRps, 1) : 0
-      const p95Ms = isPureCaller ? acc.maxOutP95 : acc.maxInP95
-
-      let statusColor = '#10b981'
-      let critical = false
-      if (errRate >= 0.05) {
-        statusColor = '#ef4444'
-        critical = !isPureCaller
-      } else if (errRate >= 0.01 || (!isPureCaller && p95Ms >= 1000)) {
-        statusColor = '#f59e0b'
-      } else if (isPureCaller) {
-        statusColor = '#3b82f6'
-      }
-
-      let badge = 'SRC'
-      let badgeTone: 'k8s' | 'ext' | 'caller' = 'caller'
-      if (meta?.registered) {
-        if (meta.kind === 'external') {
-          badge = 'EXT'
-          badgeTone = 'ext'
-        } else {
-          badge = 'K8S'
-          badgeTone = 'k8s'
-        }
-      } else if (!isPureCaller) {
-        badge = 'SVC'
-        badgeTone = 'k8s'
-      }
-
-      const subText = isPureCaller
-        ? `out ${fmtRate(primaryRps, true)}`
-        : `${fmtRate(primaryRps, true)} · ${fmtMs(p95Ms, true)}`
-      const errText = errRate >= 0.001 ? `${(errRate * 100).toFixed(errRate >= 0.1 ? 0 : 1)}%` : ''
-
-      const view: DagNodeView = {
+    c.list.forEach((name, ri) => {
+      const baseX = c.isCenter ? colX - 4 : colX + (HUB_W - NODE_W) / 2
+      const baseY = startY + ri * (cardH + rowGap)
+      const nv = makeNodeView(
         name,
-        shortName: truncateText(name, 19),
-        title: meta?.title || name,
-        badge,
-        badgeTone,
-        layer: colIdx,
-        x,
-        y,
-        inRps: acc.inRps,
-        outRps: acc.outRps,
-        errRate,
-        p95Ms,
-        inCount: acc.inCount,
-        outCount: acc.outCount,
-        statusColor,
-        critical,
-        subText,
-        errText,
+        baseX,
+        baseY,
+        ci,
+        c.isCenter,
+        c.isCenter ? 'ФОКУС' : '',
+        c.isCenter ? 8 : 0,
+        c.isCenter ? 4 : 0,
+      )
+      if (c.isCenter) {
+        halos.push({ cx: nv.x + nv.w / 2, cy: nv.y + nv.h / 2, r: 92 })
       }
-      nodeViews.push(view)
-      nodeByName.set(name, view)
+      nodeViews.push(nv)
+      nodeByName.set(name, nv)
     })
   })
 
-  // Распределение портов подключения дуг по правой и левой граням карточек
-  const outByNode = new Map<string, MonitoringEdge[]>()
-  const inByNode = new Map<string, MonitoringEdge[]>()
-  for (const e of edges) {
-    if (!outByNode.has(e.caller)) outByNode.set(e.caller, [])
-    if (!inByNode.has(e.target)) inByNode.set(e.target, [])
-    outByNode.get(e.caller)!.push(e)
-    inByNode.get(e.target)!.push(e)
-  }
-
-  const outPortOffset = new Map<string, number>()
-  for (const list of outByNode.values()) {
-    list.sort((a, b) => {
-      const ya = nodeByName.get(a.target)?.y || 0
-      const yb = nodeByName.get(b.target)?.y || 0
-      return ya - yb || a.protocol.localeCompare(b.protocol)
-    })
-    const span = Math.min(NODE_H - 22, (list.length - 1) * 7)
-    list.forEach((e, i) => {
-      const off = list.length <= 1 ? 0 : -span / 2 + (i / (list.length - 1)) * span
-      outPortOffset.set(edgeKeyOf(e.caller, e.target, e.protocol), off)
-    })
-  }
-
-  const inPortOffset = new Map<string, number>()
-  for (const list of inByNode.values()) {
-    list.sort((a, b) => {
-      const ya = nodeByName.get(a.caller)?.y || 0
-      const yb = nodeByName.get(b.caller)?.y || 0
-      return ya - yb || a.protocol.localeCompare(b.protocol)
-    })
-    const span = Math.min(NODE_H - 22, (list.length - 1) * 7)
-    list.forEach((e, i) => {
-      const off = list.length <= 1 ? 0 : -span / 2 + (i / (list.length - 1)) * span
-      inPortOffset.set(edgeKeyOf(e.caller, e.target, e.protocol), off)
-    })
-  }
-
-  // Считаем кратные рёбра между одной парой
-  const pairCounts = new Map<string, number>()
-  for (const e of edges) {
-    const pk = pairKeyOf(e.caller, e.target)
-    pairCounts.set(pk, (pairCounts.get(pk) || 0) + 1)
-  }
-  const pairIdxSeen = new Map<string, number>()
-
-  const maxRps = Math.max(...edges.map((e) => e.rps), 0.0001)
-  const logMax = Math.log1p(maxRps * 3600)
-
-  // Порог авто-показа подписей при плотном графе
-  const rpsSorted = [...edges].map((e) => e.rps).sort((a, b) => b - a)
-  const autoRpsCutoff = edges.length > 16 ? (rpsSorted[11] ?? 0) : 0
-
-  const links: DagEdgeView[] = edges.map((e) => {
-    const ek = edgeKeyOf(e.caller, e.target, e.protocol)
-    const pk = pairKeyOf(e.caller, e.target)
-    const countInPair = pairCounts.get(pk) || 1
-    const idxInPair = pairIdxSeen.get(pk) || 0
-    pairIdxSeen.set(pk, idxInPair + 1)
-
-    const src = nodeByName.get(e.caller)!
-    const dst = nodeByName.get(e.target)!
-
-    const y1 = src.y + NODE_H / 2 + (outPortOffset.get(ek) || 0)
-    const y2 = dst.y + NODE_H / 2 + (inPortOffset.get(ek) || 0)
-    const isBack = backEdgePairs.has(pk) || src.x >= dst.x
-
-    let path = ''
-    let cx1 = 0
-    let cy1 = 0
-    let cx2 = 0
-    let cy2 = 0
-    let x1 = src.x + NODE_W
-    let x2 = dst.x
-
-    const multiBend = countInPair > 1 ? (idxInPair - (countInPair - 1) / 2) * 26 : 0
-
-    if (e.caller === e.target) {
-      x1 = src.x + NODE_W - 24
-      x2 = src.x + 24
-      const loopY = src.y - 42
-      cx1 = x1 + 30
-      cy1 = loopY
-      cx2 = x2 - 30
-      cy2 = loopY
-      path = `M ${x1} ${src.y} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${src.y}`
-    } else if (isBack) {
-      // Обратная дуга цикла — плавно огибает снизу
-      x1 = src.x + NODE_W / 2
-      x2 = dst.x + NODE_W / 2
-      const bottomArc = Math.max(src.y, dst.y) + NODE_H + 54 + Math.abs(multiBend)
-      cx1 = x1
-      cy1 = bottomArc
-      cx2 = x2
-      cy2 = bottomArc
-      path = `M ${x1} ${src.y + NODE_H} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${dst.y + NODE_H}`
-    } else {
-      const dx = Math.max((x2 - x1) * 0.48, 58)
-      const layerJump = Math.abs(dst.layer - src.layer)
-      // Длинные дуги через промежуточную колонку слегка изгибаем дугой, чтобы не резать карточки посередине
-      const jumpArc = layerJump >= 2 ? (y1 <= height / 2 ? -34 : 34) : 0
-      cx1 = x1 + dx
-      cy1 = y1 + multiBend + jumpArc
-      cx2 = x2 - dx
-      cy2 = y2 + multiBend + jumpArc
-      path = `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`
-    }
-
-    let t = 0.5
-    if (countInPair > 1) {
-      t = idxInPair % 2 === 0 ? 0.42 : 0.58
-    } else if (Math.abs(y2 - y1) > 80) {
-      t = y1 < y2 ? 0.44 : 0.56
-    }
-    const mt = 1 - t
-    const startY = e.caller === e.target ? src.y : isBack ? src.y + NODE_H : y1
-    const endY = e.caller === e.target ? src.y : isBack ? dst.y + NODE_H : y2
-    const labelX =
-      mt * mt * mt * x1 + 3 * mt * mt * t * cx1 + 3 * mt * t * t * cx2 + t * t * t * x2
-    const labelY =
-      mt * mt * mt * startY + 3 * mt * mt * t * cy1 + 3 * mt * t * t * cy2 + t * t * t * endY
-
-    const normWeight = logMax > 0 ? Math.log1p(e.rps * 3600) / logMax : 0.3
-    const strokeW = Number((1.7 + normWeight * 3.8).toFixed(2))
-    const flowDur = `${Math.max(0.75, 2.7 - normWeight * 1.75).toFixed(2)}s`
-
-    const latPart = e.p95_upstream_ms > 0 ? ` · ${fmtMs(e.p95_upstream_ms, true)}` : ''
-    const labelText = `${fmtRate(e.rps, true)}${latPart}`
-    const labelW = Math.max(Math.round(labelText.length * 6.5 + 18), 78)
-
-    const important = e.error_rate >= 0.01 || e.rps >= autoRpsCutoff
-    const showLabel =
-      labelMode.value === 'all' ? true : labelMode.value === 'none' ? false : important
-
-    return {
-      key: ek,
-      pairKey: pk,
-      edge: e,
-      path,
-      labelX,
-      labelY,
-      labelW,
-      labelText,
-      showLabel,
-      strokeW,
-      color: resolveEdgeColor(e),
-      flowDur,
-      isBackEdge: isBack,
-      targetDotX: isBack ? x2 : x2 - 2.5,
-      targetDotY: isBack ? dst.y + NODE_H : y2,
-    }
-  })
-
-  // Анти-коллизия капсул подписей на дугах
-  for (let pass = 0; pass < 4; pass++) {
-    for (let i = 0; i < links.length; i++) {
-      const a = links[i]!
-      if (!a.showLabel) continue
-      for (let j = i + 1; j < links.length; j++) {
-        const b = links[j]!
-        if (!b.showLabel) continue
-        if (Math.abs(a.labelX - b.labelX) < (a.labelW + b.labelW) / 2 + 6) {
-          const dy = b.labelY - a.labelY
-          if (Math.abs(dy) < 23) {
-            const shift = (23 - Math.abs(dy)) / 2
-            const dir = dy >= 0 ? 1 : -1
-            a.labelY = Math.max(headerH + 12, Math.min(height - 14, a.labelY - dir * shift))
-            b.labelY = Math.max(headerH + 12, Math.min(height - 14, b.labelY + dir * shift))
-          }
-        }
-      }
-    }
-  }
+  const links = buildDynamicLinks(
+    subEdges.map((e) => ({ edge: e })),
+    nodeByName,
+    nodeViews,
+    null,
+    headerH,
+    height,
+    subEdges.length <= 14,
+  )
 
   return {
     width,
     height,
     layerHeaders,
+    zones: [] as DagZoneView[],
+    halos,
+    domainBoxes: [] as DagDomainBoxView[],
     nodes: nodeViews,
     links,
   }
@@ -1022,28 +2513,38 @@ function isLinkSelected(lnk: DagEdgeView): boolean {
 }
 
 function isNodeFocused(nodeName: string): boolean {
-  const edges = topology.value?.edges || []
+  const links = dagLayout.value.links
   if (hoveredEdgeKey.value) {
-    return edges.some(
-      (e) =>
-        (edgeKeyOf(e.caller, e.target, e.protocol) === hoveredEdgeKey.value ||
-          pairKeyOf(e.caller, e.target) === hoveredEdgeKey.value) &&
-        (e.caller === nodeName || e.target === nodeName),
+    return links.some(
+      (l) =>
+        (l.key === hoveredEdgeKey.value || l.pairKey === hoveredEdgeKey.value) &&
+        (l.edge.caller === nodeName || l.edge.target === nodeName),
     )
   }
   if (hoveredNode.value) {
     if (hoveredNode.value === nodeName) return true
-    return edges.some(
-      (e) =>
-        (e.caller === hoveredNode.value && e.target === nodeName) ||
-        (e.target === hoveredNode.value && e.caller === nodeName),
+    return links.some(
+      (l) =>
+        (l.edge.caller === hoveredNode.value && l.edge.target === nodeName) ||
+        (l.edge.target === hoveredNode.value && l.edge.caller === nodeName),
     )
   }
   if (selectedCaller.value && selectedTarget.value) {
-    return nodeName === selectedCaller.value || nodeName === selectedTarget.value
+    if (nodeName === selectedCaller.value || nodeName === selectedTarget.value) return true
+    const nodeObj = dagLayout.value.nodes.find((n) => n.name === nodeName)
+    if (nodeObj?.memberNames) {
+      return (
+        nodeObj.memberNames.includes(selectedCaller.value) ||
+        nodeObj.memberNames.includes(selectedTarget.value)
+      )
+    }
+    return false
   }
   if (selectedNode.value) {
     if (selectedNode.value === nodeName) return true
+    const nodeObj = dagLayout.value.nodes.find((n) => n.name === nodeName)
+    if (nodeObj?.memberNames?.includes(selectedNode.value)) return true
+    const edges = topology.value?.edges || []
     return edges.some(
       (e) =>
         (e.caller === selectedNode.value && e.target === nodeName) ||
@@ -1144,9 +2645,75 @@ function onWindowMouseMove(ev: MouseEvent) {
 
 function onWindowMouseUp() {
   if (dragState && dragState.mode === 'node' && !dragState.moved) {
-    selectNode(dragState.nodeName, false)
+    const targetName = dragState.nodeName
+    const clickedNode = dagLayout.value.nodes.find((n) => n.name === targetName)
+    if (clickedNode?.isDomainSummary && clickedNode.domainId) {
+      delete collapsedDomains[clickedNode.domainId]
+    } else if (layoutMode.value === 'ego' && clickedNode) {
+      egoFocusNode.value = clickedNode.name
+      if (selectedNode.value !== clickedNode.name) {
+        selectNode(clickedNode.name, false)
+      }
+    } else {
+      selectNode(targetName, false)
+    }
   }
   dragState = null
+}
+
+function onNodeDblClick(node: DagNodeView) {
+  if (node.isDomainSummary && node.domainId) {
+    delete collapsedDomains[node.domainId]
+    return
+  }
+  egoFocusNode.value = node.name
+  setLayoutMode('ego')
+  if (selectedNode.value !== node.name) {
+    selectNode(node.name, false)
+  }
+  tooltip.visible = false
+}
+
+function toggleDomainCollapse(domainId: string) {
+  if (collapsedDomains[domainId]) {
+    delete collapsedDomains[domainId]
+  } else {
+    collapsedDomains[domainId] = true
+  }
+}
+
+function collapseAllDomains() {
+  for (const db of dagLayout.value.domainBoxes) {
+    collapsedDomains[db.id] = true
+  }
+}
+
+function expandAllDomains() {
+  for (const k of Object.keys(collapsedDomains)) {
+    delete collapsedDomains[k]
+  }
+}
+
+function onGraphEdgeClick(lnk: DagEdgeView) {
+  if (lnk.isAggregated) {
+    if (lnk.rawEdges && lnk.rawEdges.length === 1) {
+      selectEdge(lnk.rawEdges[0]!, false)
+      return
+    }
+    if (lnk.srcDomainId) delete collapsedDomains[lnk.srcDomainId]
+    if (lnk.dstDomainId) delete collapsedDomains[lnk.dstDomainId]
+    return
+  }
+  selectEdge(lnk.edge, false)
+}
+
+function setEgoCenter(name: string) {
+  if (!name) return
+  egoFocusNode.value = name
+  resetGraphView()
+  if (selectedNode.value !== name) {
+    selectNode(name, false)
+  }
 }
 
 function onGraphWheel(ev: WheelEvent) {
@@ -1183,9 +2750,12 @@ function onEdgeEnter(ev: MouseEvent, lnk: DagEdgeView) {
   hoveredEdgeKey.value = lnk.key
   const e = lnk.edge
   tooltip.kind = 'edge'
-  tooltip.title = `${e.caller} → ${e.target}`
-  tooltip.subtitle = ''
-  tooltip.protocol = e.protocol.toUpperCase()
+  tooltip.title = `${e.caller.replace(/^dom:/, 'Контур ')} → ${e.target.replace(/^dom:/, 'Контур ')}`
+  tooltip.subtitle =
+    lnk.isAggregated && lnk.rawEdges && lnk.rawEdges.length > 1
+      ? `Сводно маршрутов: ${lnk.rawEdges.length}`
+      : ''
+  tooltip.protocol = lnk.isAggregated ? 'BUNDLE' : e.protocol.toUpperCase()
   tooltip.lines = [
     { label: 'Поток', value: fmtBothRates(e.rps) },
     {
@@ -1198,7 +2768,10 @@ function onEdgeEnter(ev: MouseEvent, lnk: DagEdgeView) {
       value: `${fmtMs(e.p50_upstream_ms, true)} / ${fmtMs(e.p95_upstream_ms, true)} / ${fmtMs(e.p99_upstream_ms, true)}`,
     },
   ]
-  tooltip.hint = 'Кликните для просмотра методов маршрута'
+  tooltip.hint =
+    lnk.isAggregated && lnk.rawEdges && lnk.rawEdges.length > 1
+      ? 'Кликните, чтобы развернуть контур и увидеть маршруты'
+      : 'Кликните для просмотра методов маршрута'
   tooltip.visible = true
   updateTooltipPos(ev)
 }
@@ -1207,19 +2780,32 @@ function onNodeEnter(ev: MouseEvent, n: DagNodeView) {
   if (dragState) return
   hoveredNode.value = n.name
   tooltip.kind = 'node'
-  tooltip.title = n.name
+  tooltip.title = n.isDomainSummary ? n.shortName : n.name
   tooltip.subtitle = n.title && n.title !== n.name ? n.title : ''
   tooltip.protocol = n.badge
-  tooltip.lines = [
-    { label: 'Входящий поток', value: n.inCount > 0 ? fmtBothRates(n.inRps) : '— (источник)' },
-    { label: 'Исходящий поток', value: n.outCount > 0 ? fmtBothRates(n.outRps) : '— (конечный)' },
-    {
-      label: 'Доля ошибок / макс p95',
-      value: `${(n.errRate * 100).toFixed(2)}% · ${fmtMs(n.p95Ms, true)}`,
-      tone: n.errRate >= 0.01 ? 'var(--red)' : 'var(--green)',
-    },
-  ]
-  tooltip.hint = 'Клик — вызовы сервиса · Перетаскивание — сдвиг узла'
+  tooltip.lines = n.isDomainSummary
+    ? [
+        { label: 'Сервисов в контуре', value: `${n.inCount}` },
+        { label: 'Суммарный поток', value: fmtBothRates(n.inRps) },
+      ]
+    : [
+        {
+          label: 'Входящий поток',
+          value: n.inCount > 0 ? `${fmtBothRates(n.inRps)} (${n.callerCount} вх.)` : '— (источник)',
+        },
+        {
+          label: 'Исходящий поток',
+          value: n.outCount > 0 ? `${fmtBothRates(n.outRps)} (${n.targetCount} исх.)` : '— (конечный)',
+        },
+        {
+          label: 'Доля ошибок / макс p95',
+          value: `${(n.errRate * 100).toFixed(2)}% · ${fmtMs(n.p95Ms, true)}`,
+          tone: n.errRate >= 0.01 ? 'var(--red)' : 'var(--green)',
+        },
+      ]
+  tooltip.hint = n.isDomainSummary
+    ? 'Клик — развернуть сервисы контура · Перетаскивание — сдвиг'
+    : 'Клик — методы · Двойной клик — Фокус · Перетаскивание — динамические связи'
   tooltip.visible = true
   updateTooltipPos(ev)
 }
@@ -1676,6 +3262,42 @@ onUnmounted(() => {
           <div class="toolbar-group">
             <span style="font-weight: 650; font-size: 14.5px">Топология вызовов</span>
 
+            <!-- Переключатель режимов раскладки -->
+            <div class="seg-group seg-sm" title="Режим расположения сервисов на карте">
+              <button
+                type="button"
+                :class="['seg-btn', layoutMode === 'flow' ? 'active' : '']"
+                title="Умный поток слева направо с выделением хабов и обходными коридорами"
+                @click="setLayoutMode('flow')"
+              >
+                Поток
+              </button>
+              <button
+                type="button"
+                :class="['seg-btn', layoutMode === 'hubs' ? 'active' : '']"
+                title="Центральные сервисы-ядра в центре, спутники на орбитах"
+                @click="setLayoutMode('hubs')"
+              >
+                Хабы
+              </button>
+              <button
+                type="button"
+                :class="['seg-btn', layoutMode === 'domains' ? 'active' : '']"
+                title="Группировка по доменным контурам со сворачиванием"
+                @click="setLayoutMode('domains')"
+              >
+                Контуры
+              </button>
+              <button
+                type="button"
+                :class="['seg-btn', layoutMode === 'ego' ? 'active' : '']"
+                title="Фокус вокруг выбранного сервиса на 1–2 шага"
+                @click="setLayoutMode('ego')"
+              >
+                Фокус
+              </button>
+            </div>
+
             <template v-if="selectedCaller && selectedTarget">
               <span class="badge badge-blue mono">
                 {{ selectedCaller }} → {{ selectedTarget }}
@@ -1696,6 +3318,16 @@ onUnmounted(() => {
           </div>
 
           <div class="toolbar-group">
+            <!-- Фильтр фонового шума -->
+            <button
+              type="button"
+              :class="['btn btn-sm mono', hideLowTraffic ? 'btn-active-toggle' : '']"
+              title="Скрыть редкие фоновые запросы < 0.1 rpm (связи с ошибками ≥ 5% остаются)"
+              @click="hideLowTraffic = !hideLowTraffic"
+            >
+              &ge;0.1 rpm
+            </button>
+
             <!-- Раскраска дуг -->
             <div class="seg-group seg-sm" title="Режим раскраски связей">
               <button
@@ -1788,8 +3420,84 @@ onUnmounted(() => {
           </div>
         </div>
 
+        <!-- Контекстная подпанель для режимов «Контуры» и «Фокус» -->
+        <div v-if="topology.edges.length > 0 && layoutMode === 'domains'" class="graph-subbar">
+          <span class="graph-subbar-hint">
+            Кликните по шапке любого контура на карте, чтобы свернуть или развернуть его сервисы
+          </span>
+          <div class="toolbar-group">
+            <button type="button" class="btn btn-sm" @click="collapseAllDomains">
+              Свернуть все
+            </button>
+            <button type="button" class="btn btn-sm" @click="expandAllDomains">
+              Развернуть все
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-else-if="topology.edges.length > 0 && layoutMode === 'ego'"
+          class="graph-subbar"
+        >
+          <div class="ego-pills-row">
+            <span class="graph-subbar-hint">Центр:</span>
+            <select
+              v-if="sortedActiveServiceNames.length > 8"
+              class="ego-select mono"
+              :value="egoFocusNode || selectedNode || sortedActiveServiceNames[0]"
+              @change="setEgoCenter(($event.target as HTMLSelectElement).value)"
+            >
+              <option v-for="sn in sortedActiveServiceNames" :key="`opt-${sn}`" :value="sn">
+                {{ sn }}
+              </option>
+            </select>
+            <button
+              v-for="sn in sortedActiveServiceNames.slice(0, 8)"
+              :key="`ego-${sn}`"
+              type="button"
+              :class="[
+                'ego-pill mono',
+                (egoFocusNode || selectedNode || sortedActiveServiceNames[0]) === sn
+                  ? 'active'
+                  : '',
+              ]"
+              @click="setEgoCenter(sn)"
+            >
+              {{ sn }}
+            </button>
+          </div>
+          <div class="seg-group seg-xs" title="Глубина окружения выбранного сервиса">
+            <button
+              type="button"
+              :class="['seg-btn', egoHops === 1 ? 'active' : '']"
+              @click="egoHops = 1"
+            >
+              1 шаг
+            </button>
+            <button
+              type="button"
+              :class="['seg-btn', egoHops === 2 ? 'active' : '']"
+              @click="egoHops = 2"
+            >
+              2 шага
+            </button>
+          </div>
+        </div>
+
         <div v-if="topology.edges.length === 0" class="empty-state">
           За выбранное окно ({{ windowVal }}) вызовов через роутер не зафиксировано.
+        </div>
+
+        <div v-else-if="filteredTopologyEdges.length === 0" class="empty-state">
+          Все вызовы за окно ({{ windowVal }}) ниже порога <code class="mono">0.1 rpm</code>.
+          <button
+            type="button"
+            class="btn btn-sm"
+            style="margin-left: 10px"
+            @click="hideLowTraffic = false"
+          >
+            Показать все вызовы
+          </button>
         </div>
 
         <div
@@ -1816,24 +3524,126 @@ onUnmounted(() => {
                 <stop offset="0%" stop-color="#172033" />
                 <stop offset="100%" stop-color="#0f1624" />
               </linearGradient>
+              <linearGradient id="spineHubFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#23293d" />
+                <stop offset="100%" stop-color="#13192a" />
+              </linearGradient>
               <linearGradient id="spineNodeSelectedFill" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stop-color="#1d2c4a" />
                 <stop offset="100%" stop-color="#121b2e" />
               </linearGradient>
             </defs>
 
-            <rect x="0" y="0" :width="dagLayout.width" :height="dagLayout.height" fill="url(#spineDotGrid)" />
+            <rect
+              x="-2000"
+              y="-2000"
+              :width="dagLayout.width + 4000"
+              :height="dagLayout.height + 4000"
+              fill="url(#spineDotGrid)"
+            />
             <rect x="0" y="0" :width="dagLayout.width" :height="dagLayout.height" fill="url(#spineAmbientGlow)" />
 
             <g
               :transform="`translate(${pan.x + (dagLayout.width * (1 - zoom)) / 2}, ${pan.y + (dagLayout.height * (1 - zoom)) / 2}) scale(${zoom})`"
             >
+              <!-- Фоновые архитектурные зоны (ядро общих сервисов / изолированные связки) -->
+              <g v-for="(zn, zIdx) in dagLayout.zones" :key="`zn-${zIdx}`">
+                <rect
+                  :x="zn.x"
+                  :y="zn.y"
+                  :width="zn.w"
+                  :height="zn.h"
+                  rx="13"
+                  :fill="zn.color"
+                  fill-opacity="0.055"
+                  :stroke="zn.color"
+                  stroke-opacity="0.36"
+                  stroke-dasharray="6 5"
+                  stroke-width="1.3"
+                />
+                <text
+                  :x="zn.x + 13"
+                  :y="zn.y + 17"
+                  :fill="zn.color"
+                  font-size="10"
+                  font-weight="700"
+                  letter-spacing="0.07em"
+                >
+                  {{ zn.label }}
+                </text>
+              </g>
+
+              <!-- Орбиты центральных ядер (в режимах «Хабы» и «Фокус») -->
+              <circle
+                v-for="(hl, hIdx) in dagLayout.halos"
+                :key="`hl-${hIdx}`"
+                :cx="hl.cx"
+                :cy="hl.cy"
+                :r="hl.r"
+                fill="#f59e0b"
+                fill-opacity="0.04"
+                stroke="#f59e0b"
+                stroke-opacity="0.22"
+                stroke-dasharray="4 6"
+              />
+
+              <!-- Контейнеры доменных контуров (в режиме «Контуры») -->
+              <g
+                v-for="db in dagLayout.domainBoxes"
+                :key="`dom-${db.id}`"
+                v-show="!db.collapsed"
+                class="dag-domain-box"
+                @mousedown.stop
+                @click.stop="toggleDomainCollapse(db.id)"
+              >
+                <rect
+                  :x="db.x"
+                  :y="db.y"
+                  :width="db.w"
+                  :height="db.h"
+                  rx="13"
+                  :fill="db.color"
+                  fill-opacity="0.065"
+                  :stroke="db.color"
+                  stroke-opacity="0.44"
+                  stroke-width="1.4"
+                />
+                <rect
+                  :x="db.x"
+                  :y="db.y"
+                  :width="db.w"
+                  height="27"
+                  rx="13"
+                  :fill="db.color"
+                  fill-opacity="0.16"
+                />
+                <text
+                  :x="db.x + 13"
+                  :y="db.y + 17"
+                  fill="#eef4fc"
+                  font-size="11.5"
+                  font-weight="650"
+                >
+                  {{ db.title }}
+                </text>
+                <text
+                  :x="db.x + db.w - 12"
+                  :y="db.y + 17"
+                  text-anchor="end"
+                  fill="#cbd5e1"
+                  font-size="11"
+                  font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+                >
+                  {{ db.rpsText }} · [−]
+                </text>
+              </g>
+
               <!-- Подписи колонок слоёв -->
               <text
                 v-for="(lh, idx) in dagLayout.layerHeaders"
                 :key="`lh-${idx}`"
                 :x="lh.x"
-                y="22"
+                :y="lh.y || 22"
                 text-anchor="middle"
                 fill="#64748b"
                 font-size="10.5"
@@ -1843,7 +3653,7 @@ onUnmounted(() => {
                 {{ lh.label }}
               </text>
 
-              <!-- Дуги вызовов -->
+              <!-- Дуги вызовов с динамическим креплением к 4 сторонам карточек -->
               <g
                 v-for="lnk in orderedLinks"
                 :key="lnk.key"
@@ -1853,7 +3663,7 @@ onUnmounted(() => {
                 @mouseenter="onEdgeEnter($event, lnk)"
                 @mousemove="updateTooltipPos"
                 @mouseleave="onGraphElemLeave"
-                @click.stop="selectEdge(lnk.edge, false)"
+                @click.stop="onGraphEdgeClick(lnk)"
               >
                 <!-- Широкая невидимая зона для удобного клика и наведения -->
                 <path :d="lnk.path" fill="none" stroke="transparent" stroke-width="18" />
@@ -1893,11 +3703,9 @@ onUnmounted(() => {
                   :style="{ '--flow-dur': lnk.flowDur }"
                 />
 
-                <!-- Входная точка-стрелка на грани целевого узла -->
-                <circle
-                  :cx="lnk.targetDotX"
-                  :cy="lnk.targetDotY"
-                  :r="isLinkSelected(lnk) ? 4.2 : 3.2"
+                <!-- Направленный наконечник-стрелка на выбранной грани целевого узла -->
+                <polygon
+                  :points="lnk.arrowPoints"
                   :fill="lnk.color"
                   class="dag-edge-dot"
                 />
@@ -1940,6 +3748,7 @@ onUnmounted(() => {
                 :transform="`translate(${node.x}, ${node.y})`"
                 :opacity="isNodeFocused(node.name) ? 1 : 0.2"
                 @mousedown="onNodeMouseDown($event, node)"
+                @dblclick.stop="onNodeDblClick(node)"
                 @mouseenter="onNodeEnter($event, node)"
                 @mousemove="updateTooltipPos"
                 @mouseleave="onGraphElemLeave"
@@ -1949,8 +3758,8 @@ onUnmounted(() => {
                   v-if="node.critical"
                   x="-4"
                   y="-4"
-                  :width="NODE_W + 8"
-                  :height="NODE_H + 8"
+                  :width="node.w + 8"
+                  :height="node.h + 8"
                   rx="14"
                   fill="none"
                   stroke="#ef4444"
@@ -1962,27 +3771,36 @@ onUnmounted(() => {
                 <rect
                   x="0"
                   y="0"
-                  :width="NODE_W"
-                  :height="NODE_H"
+                  :width="node.w"
+                  :height="node.h"
                   rx="11"
                   :class="[
                     'dag-node-card',
                     selectedNode === node.name ? 'is-selected' : '',
                     node.critical ? 'is-critical' : '',
+                    node.isHub ? 'is-hub' : '',
                   ]"
                   :fill="
                     selectedNode === node.name
                       ? 'url(#spineNodeSelectedFill)'
-                      : 'url(#spineNodeFill)'
+                      : node.isHub
+                        ? 'url(#spineHubFill)'
+                        : 'url(#spineNodeFill)'
                   "
                   :stroke="
                     selectedNode === node.name
                       ? '#60a5fa'
                       : node.critical
                         ? '#ef4444'
-                        : '#2b3a55'
+                        : node.isDomainSummary
+                          ? node.statusColor
+                          : node.isHub
+                            ? '#f59e0b'
+                            : '#2b3a55'
                   "
-                  :stroke-width="selectedNode === node.name || node.critical ? 1.9 : 1.2"
+                  :stroke-width="
+                    selectedNode === node.name || node.critical || node.isHub ? 1.9 : 1.2
+                  "
                 />
 
                 <!-- Левая цветовая полоска здоровья -->
@@ -1990,7 +3808,7 @@ onUnmounted(() => {
                   x="3.5"
                   y="11"
                   width="3"
-                  :height="NODE_H - 22"
+                  :height="node.h - 22"
                   rx="1.5"
                   :fill="node.statusColor"
                 />
@@ -2009,28 +3827,28 @@ onUnmounted(() => {
                   {{ node.shortName }}
                 </text>
 
-                <!-- Бейдж типа узла (K8S / EXT / SRC) -->
+                <!-- Бейдж типа узла (K8S / EXT / SRC / HUB) -->
                 <rect
-                  :x="NODE_W - 42"
+                  :x="node.w - node.badgeW - 9"
                   y="12.5"
-                  width="33"
+                  :width="node.badgeW"
                   height="17"
                   rx="4.5"
                   :fill="
-                    node.badgeTone === 'ext'
-                      ? 'rgba(245, 158, 11, 0.16)'
+                    node.badgeTone === 'hub' || node.badgeTone === 'ext'
+                      ? 'rgba(245, 158, 11, 0.18)'
                       : node.badgeTone === 'k8s'
                         ? 'rgba(59, 130, 246, 0.15)'
                         : 'rgba(148, 163, 184, 0.13)'
                   "
                 />
                 <text
-                  :x="NODE_W - 25.5"
+                  :x="node.w - 9 - node.badgeW / 2"
                   y="21.5"
                   text-anchor="middle"
                   dominant-baseline="central"
                   :fill="
-                    node.badgeTone === 'ext'
+                    node.badgeTone === 'hub' || node.badgeTone === 'ext'
                       ? '#fbbf24'
                       : node.badgeTone === 'k8s'
                         ? '#60a5fa'
@@ -2046,7 +3864,7 @@ onUnmounted(() => {
                 <!-- Нижняя строка мини-метрик узла -->
                 <text
                   x="14"
-                  y="46"
+                  :y="node.h - 17"
                   dominant-baseline="central"
                   fill="#93a3bf"
                   font-size="11.2"
@@ -2057,8 +3875,8 @@ onUnmounted(() => {
 
                 <text
                   v-if="node.errText"
-                  :x="NODE_W - 10"
-                  y="46"
+                  :x="node.w - 10"
+                  :y="node.h - 17"
                   text-anchor="end"
                   dominant-baseline="central"
                   :fill="node.statusColor"
@@ -2121,10 +3939,11 @@ onUnmounted(() => {
                 <span><i style="background: #f59e0b"></i>&ge;1% err / &ge;1s</span>
                 <span><i style="background: #ef4444"></i>&ge;5% ошибок</span>
               </template>
+              <span><i class="legend-hub-box"></i>Хаб (HUB)</span>
             </div>
             <div class="graph-hint-text">
-              Клик по связи или узлу — детализация методов · Перетаскивание — панорама и расстановка
-              узлов
+              Клик — методы · Двойной клик — Фокус · Перетаскивание — динамическое переключение
+              сторон связи
             </div>
           </div>
         </div>
@@ -2911,6 +4730,85 @@ onUnmounted(() => {
   margin-bottom: 12px;
 }
 
+.graph-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 11px;
+  margin-bottom: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.graph-subbar-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.ego-pills-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ego-pill {
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.ego-pill:hover {
+  color: var(--text);
+  border-color: #4b6591;
+}
+
+.ego-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.ego-select {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.btn-active-toggle {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: var(--accent);
+  color: #93c5fd;
+}
+
+.dag-domain-box {
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.dag-domain-box:hover {
+  opacity: 0.92;
+}
+
 .graph-canvas-wrap {
   position: relative;
   border: 1px solid var(--border);
@@ -2969,8 +4867,14 @@ onUnmounted(() => {
     stroke-width 0.16s ease;
 }
 
-.dag-node-group:hover .dag-node-card:not(.is-selected):not(.is-critical) {
+.dag-node-group:hover .dag-node-card:not(.is-selected):not(.is-critical):not(.is-hub) {
   stroke: #4b6591;
+}
+
+.graph-legend i.legend-hub-box {
+  border-radius: 3px;
+  background: rgba(245, 158, 11, 0.25);
+  border: 1px solid #f59e0b;
 }
 
 @keyframes spineFlowDash {
