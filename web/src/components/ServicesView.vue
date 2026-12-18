@@ -348,7 +348,7 @@ onUnmounted(() => {
               <th>Alias / Имя</th>
               <th>Тип и назначение</th>
               <th>Порты upstream</th>
-              <th>Адреса для kusec (клик = копировать)</th>
+              <th>Адреса в шине (клик = копировать)</th>
               <th>Статус</th>
               <th v-if="isAdmin" style="text-align: right">Действия</th>
             </tr>
@@ -394,7 +394,7 @@ onUnmounted(() => {
                     'copy-pill mono',
                     copiedVal === `http://${svc.alias}.${spineDomain}` ? 'copied' : '',
                   ]"
-                  title="Нажмите, чтобы скопировать HTTP URL для kusec"
+                  title="Нажмите, чтобы скопировать HTTP URL"
                   @click="copyText(`http://${svc.alias}.${spineDomain}`)"
                 >
                   <span class="copy-tag">
@@ -411,7 +411,7 @@ onUnmounted(() => {
                     'copy-pill mono',
                     copiedVal === `${svc.alias}.${spineDomain}:5050` ? 'copied' : '',
                   ]"
-                  title="Нажмите, чтобы скопировать gRPC адрес для kusec"
+                  title="Нажмите, чтобы скопировать gRPC адрес"
                   @click="copyText(`${svc.alias}.${spineDomain}:5050`)"
                 >
                   <span class="copy-tag">

@@ -17,7 +17,7 @@ type WindowKey = '5m' | '15m' | '1h' | '24h'
 type RateUnit = 'rpm' | 'rps'
 type ColorMode = 'health' | 'latency' | 'protocol'
 type LabelMode = 'auto' | 'all' | 'none'
-type LayoutMode = 'flow' | 'hubs' | 'domains' | 'ego'
+type LayoutMode = 'flow' | 'hubs' | 'ego'
 type PortSide = 'right' | 'left' | 'bottom' | 'top'
 type ErrSortMode = 'count' | 'rate'
 type NodeDirMode = 'all' | 'in' | 'out'
@@ -38,7 +38,6 @@ const layoutMode = ref<LayoutMode>('flow')
 const hideLowTraffic = ref(false)
 const egoFocusNode = ref('')
 const egoHops = ref<1 | 2>(1)
-const collapsedDomains = reactive<Record<string, boolean>>({})
 const flowPaused = ref(false)
 const graphExpanded = ref(false)
 
@@ -121,12 +120,7 @@ function methodKeyOf(m: MonitoringMethodStat): string {
 function readUrlState() {
   try {
     const savedLayout = window.localStorage.getItem(LAYOUT_STORAGE_KEY)
-    if (
-      savedLayout === 'flow' ||
-      savedLayout === 'hubs' ||
-      savedLayout === 'domains' ||
-      savedLayout === 'ego'
-    ) {
+    if (savedLayout === 'flow' || savedLayout === 'hubs' || savedLayout === 'ego') {
       layoutMode.value = savedLayout
     }
   } catch {
@@ -143,7 +137,7 @@ function readUrlState() {
     rateUnit.value = u
   }
   const lay = sp.get('layout')
-  if (lay === 'flow' || lay === 'hubs' || lay === 'domains' || lay === 'ego') {
+  if (lay === 'flow' || lay === 'hubs' || lay === 'ego') {
     layoutMode.value = lay
   }
   const c = sp.get('caller') || ''
@@ -525,18 +519,6 @@ interface DagHaloView {
   r: number
 }
 
-interface DagDomainBoxView {
-  id: string
-  title: string
-  rpsText: string
-  color: string
-  collapsed: boolean
-  x: number
-  y: number
-  w: number
-  h: number
-}
-
 interface DagNodeView {
   name: string
   shortName: string
@@ -560,9 +542,6 @@ interface DagNodeView {
   statusColor: string
   critical: boolean
   isHub: boolean
-  isDomainSummary?: boolean
-  domainId?: string
-  memberNames?: string[]
   subText: string
   errText: string
 }
@@ -571,10 +550,6 @@ interface DagEdgeView {
   key: string
   pairKey: string
   edge: MonitoringEdge
-  rawEdges?: MonitoringEdge[]
-  isAggregated?: boolean
-  srcDomainId?: string
-  dstDomainId?: string
   srcSide: PortSide
   dstSide: PortSide
   path: string
@@ -605,128 +580,6 @@ interface NodeAcc {
   callers: Set<string>
   targets: Set<string>
 }
-
-interface DomainSpec {
-  id: string
-  title: string
-  macroCol: 0 | 1 | 2
-  color: string
-}
-
-const KNOWN_DOMAINS: Array<DomainSpec & { match: (name: string, acc: NodeAcc, meta?: MonitoringNode) => boolean }> = [
-  {
-    id: 'gateway',
-    title: 'Вход и шлюзы',
-    macroCol: 0,
-    color: '#3b82f6',
-    match: (n, acc, meta) =>
-      n.includes('gateway') ||
-      n.startsWith('ruto') ||
-      n === 'ingress' ||
-      n === 'unknown' ||
-      (!meta?.registered && acc.inCount === 0),
-  },
-  {
-    id: 'partners',
-    title: 'Маркетплейсы и партнёры',
-    macroCol: 0,
-    color: '#f43f5e',
-    match: (n) =>
-      n.startsWith('mb-broker') ||
-      n.startsWith('partner') ||
-      n.startsWith('kaspi') ||
-      n.startsWith('yandex-retail'),
-  },
-  {
-    id: 'catalog',
-    title: 'Витрина и каталог',
-    macroCol: 1,
-    color: '#10b981',
-    match: (n) =>
-      ['cerebro', 'nsi', 'price', 'price-tags', 'loyalty', 'superapp', 'superapp-admin', 'cross-sell'].includes(n) ||
-      n.startsWith('promos') ||
-      n.startsWith('cart-seller') ||
-      n.startsWith('review') ||
-      n.startsWith('mdm'),
-  },
-  {
-    id: 'orders',
-    title: 'Заказы и чеки',
-    macroCol: 1,
-    color: '#06b6d4',
-    match: (n) =>
-      ['ocenter', 'oms', 'cart-order-center', 'receipt', 'webkassa', 'store', 'gcert'].includes(n),
-  },
-  {
-    id: 'delivery',
-    title: 'Доставка и логистика',
-    macroCol: 1,
-    color: '#8b5cf6',
-    match: (n) =>
-      ['caravan', 'wms', 'dms', 'pickup', 'installations'].includes(n) ||
-      n.startsWith('courier') ||
-      n.startsWith('delivery') ||
-      n.startsWith('dpm'),
-  },
-  {
-    id: 'payments',
-    title: 'Платежи и кредиты',
-    macroCol: 1,
-    color: '#14b8a6',
-    match: (n) =>
-      !n.includes('jwts') &&
-      (n.startsWith('payment') ||
-        n.startsWith('acquiring') ||
-        n.startsWith('link-pay') ||
-        n.startsWith('credit-broker')),
-  },
-  {
-    id: 'corp_ai',
-    title: 'Корп и AI',
-    macroCol: 1,
-    color: '#ec4899',
-    match: (n) =>
-      n.startsWith('corp') ||
-      n.startsWith('rag-') ||
-      n.startsWith('ai-') ||
-      n.includes('-mcp') ||
-      n.startsWith('ml-') ||
-      n.startsWith('cart-edu') ||
-      ['esign', 'gov-proxy', 'service-desk', 'taskly', 'employee', 'atlas', 'bum', 'care-x'].includes(n),
-  },
-  {
-    id: 'erp',
-    title: 'Ядро 1С / ERP',
-    macroCol: 2,
-    color: '#f59e0b',
-    match: (n) => n.startsWith('onec') || n.startsWith('1c') || n.startsWith('erp'),
-  },
-  {
-    id: 'auth',
-    title: 'Auth / IAM',
-    macroCol: 2,
-    color: '#6366f1',
-    match: (n) =>
-      n.startsWith('auth') ||
-      n.startsWith('keycloak') ||
-      n.includes('jwts') ||
-      ['otp', 'account'].includes(n),
-  },
-  {
-    id: 'infra',
-    title: 'Инфраструктура (S3 / Push)',
-    macroCol: 2,
-    color: '#64748b',
-    match: (n) =>
-      n.startsWith('s3-') ||
-      n.startsWith('notifire') ||
-      n.startsWith('sms') ||
-      n.startsWith('kafka') ||
-      ['mail', 'airo', 'shlink', 'sentinel', 'loupe', 'eye', 'ota'].includes(n),
-  },
-]
-
-const PREFIX_PALETTE = ['#38bdf8', '#a78bfa', '#34d399', '#fb7185', '#fbbf24', '#2dd4bf']
 
 function portNormal(side: PortSide): { nx: number; ny: number } {
   switch (side) {
@@ -926,7 +779,6 @@ const dagLayout = computed(() => {
       layerHeaders: [] as Array<{ x: number; y?: number; label: string }>,
       zones: [] as DagZoneView[],
       halos: [] as DagHaloView[],
-      domainBoxes: [] as DagDomainBoxView[],
       nodes: [] as DagNodeView[],
       links: [] as DagEdgeView[],
     }
@@ -1140,16 +992,8 @@ const dagLayout = computed(() => {
     return { comps, undir }
   }
 
-  interface EdgeInputItem {
-    edge: MonitoringEdge
-    rawEdges?: MonitoringEdge[]
-    isAggregated?: boolean
-    srcDomainId?: string
-    dstDomainId?: string
-  }
-
   const buildDynamicLinks = (
-    edgeItems: EdgeInputItem[],
+    inputEdges: MonitoringEdge[],
     nodeByName: Map<string, DagNodeView>,
     allNodes: DagNodeView[],
     corridorWaypoints: Map<string, Array<{ x: number; y: number }>> | null,
@@ -1157,8 +1001,8 @@ const dagLayout = computed(() => {
     canvasHeight: number,
     forceShowLabels = false,
   ): DagEdgeView[] => {
-    const valid = edgeItems.filter(
-      (it) => nodeByName.has(it.edge.caller) && nodeByName.has(it.edge.target),
+    const valid = inputEdges.filter(
+      (e) => nodeByName.has(e.caller) && nodeByName.has(e.target),
     )
     if (valid.length === 0) return []
 
@@ -1184,8 +1028,7 @@ const dagLayout = computed(() => {
       slotsByFace.get(fk)!.push(slot)
     }
 
-    for (const it of valid) {
-      const e = it.edge
+    for (const e of valid) {
       const ek = edgeKeyOf(e.caller, e.target, e.protocol)
       const src = nodeByName.get(e.caller)!
       const dst = nodeByName.get(e.target)!
@@ -1280,20 +1123,18 @@ const dagLayout = computed(() => {
 
     // Считаем параллельные и встречные рёбра между одной неупорядоченной парой узлов
     const unordCounts = new Map<string, number>()
-    for (const it of valid) {
-      const e = it.edge
+    for (const e of valid) {
       const uk = e.caller < e.target ? `${e.caller}\0${e.target}` : `${e.target}\0${e.caller}`
       unordCounts.set(uk, (unordCounts.get(uk) || 0) + 1)
     }
     const unordSeen = new Map<string, number>()
 
-    const maxRps = Math.max(...valid.map((it) => it.edge.rps), 0.0001)
+    const maxRps = Math.max(...valid.map((e) => e.rps), 0.0001)
     const logMax = Math.log1p(maxRps * 3600)
-    const rpsSorted = [...valid].map((it) => it.edge.rps).sort((a, b) => b - a)
+    const rpsSorted = [...valid].map((e) => e.rps).sort((a, b) => b - a)
     const autoRpsCutoff = valid.length > 16 ? (rpsSorted[11] ?? 0) : 0
 
-    const links: DagEdgeView[] = valid.map((it) => {
-      const e = it.edge
+    const links: DagEdgeView[] = valid.map((e) => {
       const ek = edgeKeyOf(e.caller, e.target, e.protocol)
       const pk = pairKeyOf(e.caller, e.target)
       const uk = e.caller < e.target ? `${e.caller}\0${e.target}` : `${e.target}\0${e.caller}`
@@ -1421,10 +1262,6 @@ const dagLayout = computed(() => {
         key: ek,
         pairKey: pk,
         edge: e,
-        rawEdges: it.rawEdges,
-        isAggregated: it.isAggregated,
-        srcDomainId: it.srcDomainId,
-        dstDomainId: it.dstDomainId,
         srcSide: dec.srcSide,
         dstSide: dec.dstSide,
         path,
@@ -1749,7 +1586,7 @@ const dagLayout = computed(() => {
     }
 
     const links = buildDynamicLinks(
-      edges.map((e) => ({ edge: e })),
+      edges,
       nodeByName,
       nodeViews,
       waypointsByEdge,
@@ -1763,7 +1600,6 @@ const dagLayout = computed(() => {
       layerHeaders,
       zones,
       halos: [] as DagHaloView[],
-      domainBoxes: [] as DagDomainBoxView[],
       nodes: nodeViews,
       links,
     }
@@ -2016,14 +1852,7 @@ const dagLayout = computed(() => {
       totalHeight = topY + zoneH + 18
     }
 
-    const links = buildDynamicLinks(
-      edges.map((e) => ({ edge: e })),
-      nodeByName,
-      nodeViews,
-      null,
-      38,
-      totalHeight,
-    )
+    const links = buildDynamicLinks(edges, nodeByName, nodeViews, null, 38, totalHeight)
 
     return {
       width,
@@ -2037,323 +1866,12 @@ const dagLayout = computed(() => {
       ],
       zones,
       halos,
-      domainBoxes: [] as DagDomainBoxView[],
       nodes: nodeViews,
       links,
     }
   }
 
-  // ── РЕЖИМ 3: Доменные контуры (сворачиваемые контейнеры) ──
-  if (layoutMode.value === 'domains') {
-    const prefixCounts = new Map<string, number>()
-    for (const n of allNames) {
-      const dash = n.indexOf('-')
-      if (dash > 1) {
-        const pref = n.slice(0, dash)
-        prefixCounts.set(pref, (prefixCounts.get(pref) || 0) + 1)
-      }
-    }
-
-    let dynColorIdx = 0
-    const dynSpecs = new Map<string, DomainSpec>()
-
-    const resolveDomain = (name: string): DomainSpec => {
-      const acc = accMap.get(name)!
-      const meta = metaByName.get(name)
-      for (const kd of KNOWN_DOMAINS) {
-        if (kd.match(name, acc, meta)) return kd
-      }
-      const dash = name.indexOf('-')
-      if (dash > 1) {
-        const pref = name.slice(0, dash)
-        if ((prefixCounts.get(pref) || 0) >= 2) {
-          let spec = dynSpecs.get(pref)
-          if (!spec) {
-            spec = {
-              id: `pref_${pref}`,
-              title: `Контур ${pref.toUpperCase()}`,
-              macroCol: 1,
-              color: PREFIX_PALETTE[dynColorIdx++ % PREFIX_PALETTE.length]!,
-            }
-            dynSpecs.set(pref, spec)
-          }
-          return spec
-        }
-      }
-      if (acc.inCount === 0) {
-        return { id: 'other_src', title: 'Инициаторы вызовов', macroCol: 0, color: '#3b82f6' }
-      }
-      if (acc.callers.size >= 2 && acc.outCount === 0) {
-        return { id: 'other_shared', title: 'Общие сервисы', macroCol: 2, color: '#f59e0b' }
-      }
-      return { id: 'other_biz', title: 'Бизнес-сервисы', macroCol: 1, color: '#64748b' }
-    }
-
-    interface DomainGroup {
-      dom: DomainSpec
-      members: string[]
-      collapsed: boolean
-      boxW: number
-      boxH: number
-      subCols: string[][]
-    }
-
-    const byDom = new Map<string, DomainGroup>()
-    for (const n of allNames) {
-      const d = resolveDomain(n)
-      if (!byDom.has(d.id)) {
-        byDom.set(d.id, {
-          dom: d,
-          members: [],
-          collapsed: Boolean(collapsedDomains[d.id]),
-          boxW: 0,
-          boxH: 0,
-          subCols: [],
-        })
-      }
-      byDom.get(d.id)!.members.push(n)
-    }
-
-    const macroCols: [DomainGroup[], DomainGroup[], DomainGroup[]] = [[], [], []]
-    for (const grp of byDom.values()) {
-      grp.members.sort((a, b) => {
-        const na = accMap.get(a)!
-        const nb = accMap.get(b)!
-        return na.inCount - nb.inCount || nb.inRps + nb.outRps - (na.inRps + na.outRps)
-      })
-      macroCols[grp.dom.macroCol].push(grp)
-    }
-
-    const padX = 34
-    const headerH = 42
-    const domPadX = 16
-    const domHeadH = 34
-    const domPadB = 14
-    const innerColGap = 52
-    const innerRowGap = 12
-    const macroGapX = 135
-
-    const macroWidths: [number, number, number] = [
-      NODE_W + domPadX * 2,
-      NODE_W + domPadX * 2,
-      NODE_W + domPadX * 2,
-    ]
-
-    macroCols.forEach((groups, mIdx) => {
-      for (const grp of groups) {
-        if (grp.collapsed) {
-          grp.boxW = NODE_W + domPadX * 2
-          grp.boxH = NODE_H + 20
-          grp.subCols = []
-        } else {
-          const memberSet = new Set(grp.members)
-          const internalTargets = new Set<string>()
-          for (const e of edges) {
-            if (memberSet.has(e.caller) && memberSet.has(e.target) && e.caller !== e.target) {
-              internalTargets.add(e.target)
-            }
-          }
-          if (internalTargets.size > 0 && grp.members.length > 1) {
-            const left = grp.members.filter((m) => !internalTargets.has(m))
-            const right = grp.members.filter((m) => internalTargets.has(m))
-            grp.subCols = left.length > 0 ? [left, right] : [grp.members]
-          } else {
-            grp.subCols = [grp.members]
-          }
-          const maxRows = Math.max(...grp.subCols.map((c) => c.length), 1)
-          grp.boxW =
-            domPadX * 2 + grp.subCols.length * NODE_W + (grp.subCols.length - 1) * innerColGap
-          grp.boxH = domHeadH + maxRows * NODE_H + (maxRows - 1) * innerRowGap + domPadB
-        }
-        macroWidths[mIdx as 0 | 1 | 2] = Math.max(macroWidths[mIdx as 0 | 1 | 2], grp.boxW)
-      }
-    })
-
-    const activeMacros = ([0, 1, 2] as const).filter((i) => macroCols[i].length > 0)
-    const macroX = new Map<number, number>()
-    let curMacroX = padX
-    for (const i of activeMacros) {
-      macroX.set(i, curMacroX)
-      curMacroX += macroWidths[i] + macroGapX
-    }
-    const width = Math.max(880, curMacroX - macroGapX + padX)
-
-    const macroHeights = activeMacros.map((i) => {
-      const gs = macroCols[i]
-      return gs.reduce((s, g) => s + g.boxH, 0) + Math.max(0, gs.length - 1) * 18
-    })
-    const bodyH = Math.max(260, Math.max(...macroHeights, 220) + 28)
-    const height = headerH + bodyH
-
-    const macroTitles: Record<0 | 1 | 2, string> = {
-      0: 'ВХОД И ВНЕШНИЕ БРОКЕРЫ',
-      1: 'БИЗНЕС-КОНТУРЫ',
-      2: 'ОБЩАЯ ПЛАТФОРМА И ЯДРО',
-    }
-    const layerHeaders = activeMacros.map((i) => ({
-      x: (macroX.get(i) || 0) + macroWidths[i] / 2,
-      y: 22,
-      label: macroTitles[i],
-    }))
-
-    const domainBoxes: DagDomainBoxView[] = []
-    const nodeViews: DagNodeView[] = []
-    const nodeByName = new Map<string, DagNodeView>()
-    const nodeToRep = new Map<string, { repName: string; domainId?: string }>()
-
-    for (const i of activeMacros) {
-      const gs = macroCols[i]
-      const colH = gs.reduce((s, g) => s + g.boxH, 0) + Math.max(0, gs.length - 1) * 18
-      let curY = headerH + (bodyH - colH) / 2
-      const baseX = macroX.get(i) || padX
-
-      for (const grp of gs) {
-        const bx = baseX + (macroWidths[i] - grp.boxW) / 2
-        const by = curY
-
-        let domRps = 0
-        for (const m of grp.members) {
-          const a = accMap.get(m)!
-          domRps += a.inCount === 0 ? a.outRps : a.inRps
-        }
-
-        domainBoxes.push({
-          id: grp.dom.id,
-          title: `${grp.dom.title} (${grp.members.length})`,
-          rpsText: fmtRate(domRps, true),
-          color: grp.dom.color,
-          collapsed: grp.collapsed,
-          x: bx,
-          y: by,
-          w: grp.boxW,
-          h: grp.boxH,
-        })
-
-        if (grp.collapsed) {
-          const repId = `dom:${grp.dom.id}`
-          const off = nodeOffsets[repId]
-          const hasErr = grp.members.some((m) => {
-            const a = accMap.get(m)!
-            const pr = a.inCount === 0 ? a.outRps : a.inRps
-            const pe = a.inCount === 0 ? a.outErrRps : a.inErrRps
-            return pr > 0 && pe / pr >= 0.05
-          })
-          const badge = `${grp.members.length} SVC`
-          const nv: DagNodeView = {
-            name: repId,
-            shortName: truncateText(grp.dom.title, 18),
-            title: `${grp.dom.title}: ${grp.members.join(', ')}`,
-            badge,
-            badgeW: Math.max(38, Math.round(badge.length * 6.5 + 12)),
-            badgeTone: 'hub',
-            layer: i,
-            x: bx + domPadX + (off?.dx || 0),
-            y: by + 10 + (off?.dy || 0),
-            w: NODE_W,
-            h: NODE_H,
-            inRps: domRps,
-            outRps: 0,
-            errRate: hasErr ? 0.1 : 0,
-            p95Ms: 0,
-            inCount: grp.members.length,
-            outCount: 0,
-            callerCount: grp.members.length,
-            targetCount: 0,
-            statusColor: hasErr ? '#ef4444' : grp.dom.color,
-            critical: hasErr,
-            isHub: true,
-            isDomainSummary: true,
-            domainId: grp.dom.id,
-            memberNames: [...grp.members],
-            subText: `Контур свёрнут · ${fmtRate(domRps, true)}`,
-            errText: '',
-          }
-          nodeViews.push(nv)
-          nodeByName.set(repId, nv)
-          for (const m of grp.members) {
-            nodeToRep.set(m, { repName: repId, domainId: grp.dom.id })
-          }
-        } else {
-          grp.subCols.forEach((sc, sci) => {
-            const sx = bx + domPadX + sci * (NODE_W + innerColGap)
-            sc.forEach((m, ri) => {
-              const sy = by + domHeadH + ri * (NODE_H + innerRowGap)
-              const nv = makeNodeView(m, sx, sy, i * 2 + sci, false, '')
-              nodeViews.push(nv)
-              nodeByName.set(m, nv)
-              nodeToRep.set(m, { repName: m })
-            })
-          })
-        }
-
-        curY += grp.boxH + 18
-      }
-    }
-
-    const aggMap = new Map<string, EdgeInputItem>()
-    for (const e of edges) {
-      const cInfo = nodeToRep.get(e.caller)
-      const tInfo = nodeToRep.get(e.target)
-      if (!cInfo || !tInfo || cInfo.repName === tInfo.repName) continue
-
-      const isAgg = Boolean(cInfo.domainId || tInfo.domainId)
-      const k = isAgg
-        ? `${cInfo.repName}\0${tInfo.repName}`
-        : edgeKeyOf(cInfo.repName, tInfo.repName, e.protocol)
-
-      const existing = aggMap.get(k)
-      if (!existing) {
-        aggMap.set(k, {
-          edge: {
-            caller: cInfo.repName,
-            target: tInfo.repName,
-            protocol: e.protocol,
-            rps: e.rps,
-            error_rps: e.error_rps,
-            error_rate: e.error_rate,
-            p50_upstream_ms: e.p50_upstream_ms,
-            p95_upstream_ms: e.p95_upstream_ms,
-            p99_upstream_ms: e.p99_upstream_ms,
-          },
-          rawEdges: [e],
-          isAggregated: isAgg,
-          srcDomainId: cInfo.domainId,
-          dstDomainId: tInfo.domainId,
-        })
-      } else {
-        existing.rawEdges!.push(e)
-        existing.edge.rps += e.rps
-        existing.edge.error_rps += e.error_rps
-        existing.edge.error_rate =
-          existing.edge.rps > 0 ? Math.min(existing.edge.error_rps / existing.edge.rps, 1) : 0
-        existing.edge.p50_upstream_ms = Math.max(existing.edge.p50_upstream_ms, e.p50_upstream_ms)
-        existing.edge.p95_upstream_ms = Math.max(existing.edge.p95_upstream_ms, e.p95_upstream_ms)
-        existing.edge.p99_upstream_ms = Math.max(existing.edge.p99_upstream_ms, e.p99_upstream_ms)
-      }
-    }
-
-    const links = buildDynamicLinks(
-      Array.from(aggMap.values()),
-      nodeByName,
-      nodeViews,
-      null,
-      headerH,
-      height,
-    )
-
-    return {
-      width,
-      height,
-      layerHeaders,
-      zones: [] as DagZoneView[],
-      halos: [] as DagHaloView[],
-      domainBoxes,
-      nodes: nodeViews,
-      links,
-    }
-  }
-
-  // ── РЕЖИМ 4: Фокус на сервисе (Ego-граф на 1–2 шага) ──
+  // ── РЕЖИМ 3: Фокус на сервисе (Ego-граф на 1–2 шага) ──
   let center = egoFocusNode.value
   if (!center || !accMap.has(center)) {
     if (selectedNode.value && accMap.has(selectedNode.value)) {
@@ -2461,7 +1979,7 @@ const dagLayout = computed(() => {
   })
 
   const links = buildDynamicLinks(
-    subEdges.map((e) => ({ edge: e })),
+    subEdges,
     nodeByName,
     nodeViews,
     null,
@@ -2476,7 +1994,6 @@ const dagLayout = computed(() => {
     layerHeaders,
     zones: [] as DagZoneView[],
     halos,
-    domainBoxes: [] as DagDomainBoxView[],
     nodes: nodeViews,
     links,
   }
@@ -2530,20 +2047,10 @@ function isNodeFocused(nodeName: string): boolean {
     )
   }
   if (selectedCaller.value && selectedTarget.value) {
-    if (nodeName === selectedCaller.value || nodeName === selectedTarget.value) return true
-    const nodeObj = dagLayout.value.nodes.find((n) => n.name === nodeName)
-    if (nodeObj?.memberNames) {
-      return (
-        nodeObj.memberNames.includes(selectedCaller.value) ||
-        nodeObj.memberNames.includes(selectedTarget.value)
-      )
-    }
-    return false
+    return nodeName === selectedCaller.value || nodeName === selectedTarget.value
   }
   if (selectedNode.value) {
     if (selectedNode.value === nodeName) return true
-    const nodeObj = dagLayout.value.nodes.find((n) => n.name === nodeName)
-    if (nodeObj?.memberNames?.includes(selectedNode.value)) return true
     const edges = topology.value?.edges || []
     return edges.some(
       (e) =>
@@ -2646,13 +2153,10 @@ function onWindowMouseMove(ev: MouseEvent) {
 function onWindowMouseUp() {
   if (dragState && dragState.mode === 'node' && !dragState.moved) {
     const targetName = dragState.nodeName
-    const clickedNode = dagLayout.value.nodes.find((n) => n.name === targetName)
-    if (clickedNode?.isDomainSummary && clickedNode.domainId) {
-      delete collapsedDomains[clickedNode.domainId]
-    } else if (layoutMode.value === 'ego' && clickedNode) {
-      egoFocusNode.value = clickedNode.name
-      if (selectedNode.value !== clickedNode.name) {
-        selectNode(clickedNode.name, false)
+    if (layoutMode.value === 'ego') {
+      egoFocusNode.value = targetName
+      if (selectedNode.value !== targetName) {
+        selectNode(targetName, false)
       }
     } else {
       selectNode(targetName, false)
@@ -2662,49 +2166,12 @@ function onWindowMouseUp() {
 }
 
 function onNodeDblClick(node: DagNodeView) {
-  if (node.isDomainSummary && node.domainId) {
-    delete collapsedDomains[node.domainId]
-    return
-  }
   egoFocusNode.value = node.name
   setLayoutMode('ego')
   if (selectedNode.value !== node.name) {
     selectNode(node.name, false)
   }
   tooltip.visible = false
-}
-
-function toggleDomainCollapse(domainId: string) {
-  if (collapsedDomains[domainId]) {
-    delete collapsedDomains[domainId]
-  } else {
-    collapsedDomains[domainId] = true
-  }
-}
-
-function collapseAllDomains() {
-  for (const db of dagLayout.value.domainBoxes) {
-    collapsedDomains[db.id] = true
-  }
-}
-
-function expandAllDomains() {
-  for (const k of Object.keys(collapsedDomains)) {
-    delete collapsedDomains[k]
-  }
-}
-
-function onGraphEdgeClick(lnk: DagEdgeView) {
-  if (lnk.isAggregated) {
-    if (lnk.rawEdges && lnk.rawEdges.length === 1) {
-      selectEdge(lnk.rawEdges[0]!, false)
-      return
-    }
-    if (lnk.srcDomainId) delete collapsedDomains[lnk.srcDomainId]
-    if (lnk.dstDomainId) delete collapsedDomains[lnk.dstDomainId]
-    return
-  }
-  selectEdge(lnk.edge, false)
 }
 
 function setEgoCenter(name: string) {
@@ -2750,12 +2217,9 @@ function onEdgeEnter(ev: MouseEvent, lnk: DagEdgeView) {
   hoveredEdgeKey.value = lnk.key
   const e = lnk.edge
   tooltip.kind = 'edge'
-  tooltip.title = `${e.caller.replace(/^dom:/, 'Контур ')} → ${e.target.replace(/^dom:/, 'Контур ')}`
-  tooltip.subtitle =
-    lnk.isAggregated && lnk.rawEdges && lnk.rawEdges.length > 1
-      ? `Сводно маршрутов: ${lnk.rawEdges.length}`
-      : ''
-  tooltip.protocol = lnk.isAggregated ? 'BUNDLE' : e.protocol.toUpperCase()
+  tooltip.title = `${e.caller} → ${e.target}`
+  tooltip.subtitle = ''
+  tooltip.protocol = e.protocol.toUpperCase()
   tooltip.lines = [
     { label: 'Поток', value: fmtBothRates(e.rps) },
     {
@@ -2768,10 +2232,7 @@ function onEdgeEnter(ev: MouseEvent, lnk: DagEdgeView) {
       value: `${fmtMs(e.p50_upstream_ms, true)} / ${fmtMs(e.p95_upstream_ms, true)} / ${fmtMs(e.p99_upstream_ms, true)}`,
     },
   ]
-  tooltip.hint =
-    lnk.isAggregated && lnk.rawEdges && lnk.rawEdges.length > 1
-      ? 'Кликните, чтобы развернуть контур и увидеть маршруты'
-      : 'Кликните для просмотра методов маршрута'
+  tooltip.hint = 'Кликните для просмотра методов маршрута'
   tooltip.visible = true
   updateTooltipPos(ev)
 }
@@ -2780,32 +2241,25 @@ function onNodeEnter(ev: MouseEvent, n: DagNodeView) {
   if (dragState) return
   hoveredNode.value = n.name
   tooltip.kind = 'node'
-  tooltip.title = n.isDomainSummary ? n.shortName : n.name
+  tooltip.title = n.name
   tooltip.subtitle = n.title && n.title !== n.name ? n.title : ''
   tooltip.protocol = n.badge
-  tooltip.lines = n.isDomainSummary
-    ? [
-        { label: 'Сервисов в контуре', value: `${n.inCount}` },
-        { label: 'Суммарный поток', value: fmtBothRates(n.inRps) },
-      ]
-    : [
-        {
-          label: 'Входящий поток',
-          value: n.inCount > 0 ? `${fmtBothRates(n.inRps)} (${n.callerCount} вх.)` : '— (источник)',
-        },
-        {
-          label: 'Исходящий поток',
-          value: n.outCount > 0 ? `${fmtBothRates(n.outRps)} (${n.targetCount} исх.)` : '— (конечный)',
-        },
-        {
-          label: 'Доля ошибок / макс p95',
-          value: `${(n.errRate * 100).toFixed(2)}% · ${fmtMs(n.p95Ms, true)}`,
-          tone: n.errRate >= 0.01 ? 'var(--red)' : 'var(--green)',
-        },
-      ]
-  tooltip.hint = n.isDomainSummary
-    ? 'Клик — развернуть сервисы контура · Перетаскивание — сдвиг'
-    : 'Клик — методы · Двойной клик — Фокус · Перетаскивание — динамические связи'
+  tooltip.lines = [
+    {
+      label: 'Входящий поток',
+      value: n.inCount > 0 ? `${fmtBothRates(n.inRps)} (${n.callerCount} вх.)` : '— (источник)',
+    },
+    {
+      label: 'Исходящий поток',
+      value: n.outCount > 0 ? `${fmtBothRates(n.outRps)} (${n.targetCount} исх.)` : '— (конечный)',
+    },
+    {
+      label: 'Доля ошибок / макс p95',
+      value: `${(n.errRate * 100).toFixed(2)}% · ${fmtMs(n.p95Ms, true)}`,
+      tone: n.errRate >= 0.01 ? 'var(--red)' : 'var(--green)',
+    },
+  ]
+  tooltip.hint = 'Клик — методы · Двойной клик — Фокус · Перетаскивание — динамические связи'
   tooltip.visible = true
   updateTooltipPos(ev)
 }
@@ -3282,14 +2736,6 @@ onUnmounted(() => {
               </button>
               <button
                 type="button"
-                :class="['seg-btn', layoutMode === 'domains' ? 'active' : '']"
-                title="Группировка по доменным контурам со сворачиванием"
-                @click="setLayoutMode('domains')"
-              >
-                Контуры
-              </button>
-              <button
-                type="button"
                 :class="['seg-btn', layoutMode === 'ego' ? 'active' : '']"
                 title="Фокус вокруг выбранного сервиса на 1–2 шага"
                 @click="setLayoutMode('ego')"
@@ -3420,23 +2866,9 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- Контекстная подпанель для режимов «Контуры» и «Фокус» -->
-        <div v-if="topology.edges.length > 0 && layoutMode === 'domains'" class="graph-subbar">
-          <span class="graph-subbar-hint">
-            Кликните по шапке любого контура на карте, чтобы свернуть или развернуть его сервисы
-          </span>
-          <div class="toolbar-group">
-            <button type="button" class="btn btn-sm" @click="collapseAllDomains">
-              Свернуть все
-            </button>
-            <button type="button" class="btn btn-sm" @click="expandAllDomains">
-              Развернуть все
-            </button>
-          </div>
-        </div>
-
+        <!-- Контекстная подпанель для режима «Фокус» -->
         <div
-          v-else-if="topology.edges.length > 0 && layoutMode === 'ego'"
+          v-if="topology.edges.length > 0 && layoutMode === 'ego'"
           class="graph-subbar"
         >
           <div class="ego-pills-row">
@@ -3587,57 +3019,6 @@ onUnmounted(() => {
                 stroke-dasharray="4 6"
               />
 
-              <!-- Контейнеры доменных контуров (в режиме «Контуры») -->
-              <g
-                v-for="db in dagLayout.domainBoxes"
-                :key="`dom-${db.id}`"
-                v-show="!db.collapsed"
-                class="dag-domain-box"
-                @mousedown.stop
-                @click.stop="toggleDomainCollapse(db.id)"
-              >
-                <rect
-                  :x="db.x"
-                  :y="db.y"
-                  :width="db.w"
-                  :height="db.h"
-                  rx="13"
-                  :fill="db.color"
-                  fill-opacity="0.065"
-                  :stroke="db.color"
-                  stroke-opacity="0.44"
-                  stroke-width="1.4"
-                />
-                <rect
-                  :x="db.x"
-                  :y="db.y"
-                  :width="db.w"
-                  height="27"
-                  rx="13"
-                  :fill="db.color"
-                  fill-opacity="0.16"
-                />
-                <text
-                  :x="db.x + 13"
-                  :y="db.y + 17"
-                  fill="#eef4fc"
-                  font-size="11.5"
-                  font-weight="650"
-                >
-                  {{ db.title }}
-                </text>
-                <text
-                  :x="db.x + db.w - 12"
-                  :y="db.y + 17"
-                  text-anchor="end"
-                  fill="#cbd5e1"
-                  font-size="11"
-                  font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-                >
-                  {{ db.rpsText }} · [−]
-                </text>
-              </g>
-
               <!-- Подписи колонок слоёв -->
               <text
                 v-for="(lh, idx) in dagLayout.layerHeaders"
@@ -3663,7 +3044,7 @@ onUnmounted(() => {
                 @mouseenter="onEdgeEnter($event, lnk)"
                 @mousemove="updateTooltipPos"
                 @mouseleave="onGraphElemLeave"
-                @click.stop="onGraphEdgeClick(lnk)"
+                @click.stop="selectEdge(lnk.edge, false)"
               >
                 <!-- Широкая невидимая зона для удобного клика и наведения -->
                 <path :d="lnk.path" fill="none" stroke="transparent" stroke-width="18" />
@@ -3792,11 +3173,9 @@ onUnmounted(() => {
                       ? '#60a5fa'
                       : node.critical
                         ? '#ef4444'
-                        : node.isDomainSummary
-                          ? node.statusColor
-                          : node.isHub
-                            ? '#f59e0b'
-                            : '#2b3a55'
+                        : node.isHub
+                          ? '#f59e0b'
+                          : '#2b3a55'
                   "
                   :stroke-width="
                     selectedNode === node.name || node.critical || node.isHub ? 1.9 : 1.2
@@ -4798,15 +4177,6 @@ onUnmounted(() => {
   background: rgba(59, 130, 246, 0.18);
   border-color: var(--accent);
   color: #93c5fd;
-}
-
-.dag-domain-box {
-  cursor: pointer;
-  transition: opacity 0.15s ease;
-}
-
-.dag-domain-box:hover {
-  opacity: 0.92;
 }
 
 .graph-canvas-wrap {
