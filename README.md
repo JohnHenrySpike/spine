@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg">
+    <img src="brand/logo-light.svg" alt="spine" height="72">
+  </picture>
+</p>
+
 # spine
 
 Внутренняя ESB-шина для межсервисного (`east-west`) взаимодействия и интеграций в Kubernetes (`ruto` остаётся на периметре для внешнего трафика).

@@ -186,7 +186,7 @@ onUnmounted(() => {
     <header class="topbar">
       <div style="display: flex; align-items: center; gap: 24px">
         <div class="brand" style="cursor: pointer" @click="navigate('services')">
-          <span class="brand-mark">S</span>
+          <img src="/mark.svg" alt="" class="brand-logo" />
           <span>Spine</span>
         </div>
 

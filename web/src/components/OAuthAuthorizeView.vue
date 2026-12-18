@@ -77,7 +77,7 @@ onMounted(async () => {
   <div class="auth-wrapper">
     <div class="auth-card" style="max-width: 460px">
       <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 18px">
-        <span class="brand-mark">S</span>
+        <img src="/mark.svg" alt="" class="brand-logo brand-logo-lg" />
         <div>
           <div style="font-weight: 700; font-size: 16px">Spine MCP</div>
           <div style="font-size: 12.5px; color: var(--text-muted)">

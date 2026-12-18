@@ -81,8 +81,8 @@ async function handleSubmit() {
 <template>
   <div class="auth-wrapper">
     <div class="auth-card">
-      <div class="brand" style="margin-bottom: 18px">
-        <span class="brand-mark">S</span>
+      <div class="brand" style="gap: 12px; margin-bottom: 18px">
+        <img src="/mark.svg" alt="" class="brand-logo brand-logo-lg" />
         <div>
           <div>Spine Control Plane</div>
           <div style="font-size: 12px; font-weight: 400; color: var(--text-muted)">
