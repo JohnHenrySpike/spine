@@ -13,4 +13,8 @@ const (
 
 	HeartbeatInterval    = 10 // seconds
 	FallbackPollInterval = 15 // seconds
+
+	MaxTrackedMethodsPerTarget = 200
+	MaxNormalizedPathSegments  = 6
+	MaxPathSegmentLen          = 48
 )

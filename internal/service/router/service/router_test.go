@@ -319,7 +319,7 @@ func TestRouter_HTTPStreamingTracingAndSnapshotFallback(t *testing.T) {
 		"protocol": "http",
 		"caller":   "checkout-svc",
 		"target":   "billing",
-		"method":   "POST",
+		"method":   "POST /echo",
 		"status":   "ok",
 		"code":     "200",
 	}))

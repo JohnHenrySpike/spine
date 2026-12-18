@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rendau/spine/internal/handler/grpc/dto"
+	promModel "github.com/rendau/spine/internal/service/prometheus/model"
 	usecase "github.com/rendau/spine/internal/usecase/monitoring"
 	proto "github.com/rendau/spine/pkg/proto/spine_v1"
 )
@@ -26,9 +27,28 @@ func (h *Monitoring) GetTopology(ctx context.Context, req *proto.MonitoringTopol
 }
 
 func (h *Monitoring) GetSeries(ctx context.Context, req *proto.MonitoringSeriesReq) (*proto.MonitoringSeriesRep, error) {
-	res, err := h.usecase.GetSeries(ctx, req.GetWindow(), req.GetCaller(), req.GetTarget())
+	res, err := h.usecase.GetSeries(ctx, promModel.SeriesFilter{
+		Window:   req.GetWindow(),
+		Caller:   req.GetCaller(),
+		Target:   req.GetTarget(),
+		Protocol: req.GetProtocol(),
+		Method:   req.GetMethod(),
+	})
 	if err != nil {
 		return nil, err
 	}
 	return dto.EncodeMonitoringSeriesRep(res), nil
+}
+
+func (h *Monitoring) GetMethods(ctx context.Context, req *proto.MonitoringMethodsReq) (*proto.MonitoringMethodsRep, error) {
+	res, err := h.usecase.GetMethods(ctx, promModel.MethodsFilter{
+		Window:   req.GetWindow(),
+		Caller:   req.GetCaller(),
+		Target:   req.GetTarget(),
+		Protocol: req.GetProtocol(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return dto.EncodeMonitoringMethodsRep(res), nil
 }

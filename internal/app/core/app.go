@@ -145,7 +145,7 @@ func (a *App) Init() {
 
 	// monitoring (prometheus)
 	promService := servicePrometheusServiceP.New(configCore.Conf.PrometheusUrl)
-	monitoringUsecase := usecaseMonitoringP.New(promService, sessionService)
+	monitoringUsecase := usecaseMonitoringP.New(promService, svcService, sessionService)
 	monitoringHandler := handlerGrpcP.NewMonitoring(monitoringUsecase)
 
 	// api key

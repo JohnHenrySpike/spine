@@ -21,6 +21,15 @@ func EncodeMonitoringEdge(v promModel.Edge, _ int) *proto.MonitoringEdge {
 	}
 }
 
+func EncodeMonitoringNode(v promModel.Node, _ int) *proto.MonitoringNode {
+	return &proto.MonitoringNode{
+		Name:       v.Name,
+		Title:      v.Title,
+		Kind:       v.Kind,
+		Registered: v.Registered,
+	}
+}
+
 func EncodeMonitoringTopologyRep(v *promModel.Topology) *proto.MonitoringTopologyRep {
 	if v == nil {
 		return &proto.MonitoringTopologyRep{}
@@ -43,6 +52,7 @@ func EncodeMonitoringTopologyRep(v *promModel.Topology) *proto.MonitoringTopolog
 			ActiveRequests: v.Summary.ActiveRequests,
 		},
 		Edges: lo.Map(v.Edges, EncodeMonitoringEdge),
+		Nodes: lo.Map(v.Nodes, EncodeMonitoringNode),
 	}
 }
 
@@ -59,6 +69,7 @@ func EncodeMonitoringLatencyPoint(v promModel.LatencyPoint, _ int) *proto.Monito
 		TsUnix:        v.TsUnix,
 		P50UpstreamMs: v.P50UpstreamMs,
 		P95UpstreamMs: v.P95UpstreamMs,
+		P99UpstreamMs: v.P99UpstreamMs,
 		P95OverheadMs: v.P95OverheadMs,
 	}
 }
@@ -71,5 +82,46 @@ func EncodeMonitoringSeriesRep(v *promModel.Series) *proto.MonitoringSeriesRep {
 		PrometheusAvailable: v.Available,
 		RpsPoints:           lo.Map(v.RPSPoints, EncodeMonitoringRpsPoint),
 		LatencyPoints:       lo.Map(v.LatencyPoints, EncodeMonitoringLatencyPoint),
+	}
+}
+
+func EncodeMonitoringCodeStat(v promModel.CodeStat, _ int) *proto.MonitoringCodeStat {
+	return &proto.MonitoringCodeStat{
+		Code:   v.Code,
+		Status: v.Status,
+		Rps:    v.RPS,
+		Share:  v.Share,
+	}
+}
+
+func EncodeMonitoringMethodStat(v promModel.MethodStat, _ int) *proto.MonitoringMethodStat {
+	return &proto.MonitoringMethodStat{
+		Caller:        v.Caller,
+		Target:        v.Target,
+		Protocol:      v.Protocol,
+		Method:        v.Method,
+		Rps:           v.RPS,
+		ErrorRps:      v.ErrorRPS,
+		ErrorRate:     v.ErrorRate,
+		P50UpstreamMs: v.P50UpstreamMs,
+		P95UpstreamMs: v.P95UpstreamMs,
+		P99UpstreamMs: v.P99UpstreamMs,
+		Codes:         lo.Map(v.Codes, EncodeMonitoringCodeStat),
+	}
+}
+
+func EncodeMonitoringMethodsRep(v *promModel.MethodsOverview) *proto.MonitoringMethodsRep {
+	if v == nil {
+		return &proto.MonitoringMethodsRep{}
+	}
+	return &proto.MonitoringMethodsRep{
+		PrometheusConfigured: v.Configured,
+		PrometheusAvailable:  v.Available,
+		ErrorMessage:         v.ErrorMessage,
+		Window:               v.Window,
+		Methods:              lo.Map(v.Methods, EncodeMonitoringMethodStat),
+		TopRps:               lo.Map(v.TopRPS, EncodeMonitoringMethodStat),
+		TopSlow:              lo.Map(v.TopSlow, EncodeMonitoringMethodStat),
+		TopErrors:            lo.Map(v.TopErrors, EncodeMonitoringMethodStat),
 	}
 }

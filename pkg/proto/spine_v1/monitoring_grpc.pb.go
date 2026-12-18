@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	MonitoringService_GetTopology_FullMethodName = "/spine_v1.MonitoringService/GetTopology"
 	MonitoringService_GetSeries_FullMethodName   = "/spine_v1.MonitoringService/GetSeries"
+	MonitoringService_GetMethods_FullMethodName  = "/spine_v1.MonitoringService/GetMethods"
 )
 
 // MonitoringServiceClient is the client API for MonitoringService service.
@@ -29,6 +30,7 @@ const (
 type MonitoringServiceClient interface {
 	GetTopology(ctx context.Context, in *MonitoringTopologyReq, opts ...grpc.CallOption) (*MonitoringTopologyRep, error)
 	GetSeries(ctx context.Context, in *MonitoringSeriesReq, opts ...grpc.CallOption) (*MonitoringSeriesRep, error)
+	GetMethods(ctx context.Context, in *MonitoringMethodsReq, opts ...grpc.CallOption) (*MonitoringMethodsRep, error)
 }
 
 type monitoringServiceClient struct {
@@ -59,12 +61,23 @@ func (c *monitoringServiceClient) GetSeries(ctx context.Context, in *MonitoringS
 	return out, nil
 }
 
+func (c *monitoringServiceClient) GetMethods(ctx context.Context, in *MonitoringMethodsReq, opts ...grpc.CallOption) (*MonitoringMethodsRep, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MonitoringMethodsRep)
+	err := c.cc.Invoke(ctx, MonitoringService_GetMethods_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MonitoringServiceServer is the server API for MonitoringService service.
 // All implementations must embed UnimplementedMonitoringServiceServer
 // for forward compatibility.
 type MonitoringServiceServer interface {
 	GetTopology(context.Context, *MonitoringTopologyReq) (*MonitoringTopologyRep, error)
 	GetSeries(context.Context, *MonitoringSeriesReq) (*MonitoringSeriesRep, error)
+	GetMethods(context.Context, *MonitoringMethodsReq) (*MonitoringMethodsRep, error)
 	mustEmbedUnimplementedMonitoringServiceServer()
 }
 
@@ -80,6 +93,9 @@ func (UnimplementedMonitoringServiceServer) GetTopology(context.Context, *Monito
 }
 func (UnimplementedMonitoringServiceServer) GetSeries(context.Context, *MonitoringSeriesReq) (*MonitoringSeriesRep, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSeries not implemented")
+}
+func (UnimplementedMonitoringServiceServer) GetMethods(context.Context, *MonitoringMethodsReq) (*MonitoringMethodsRep, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMethods not implemented")
 }
 func (UnimplementedMonitoringServiceServer) mustEmbedUnimplementedMonitoringServiceServer() {}
 func (UnimplementedMonitoringServiceServer) testEmbeddedByValue()                           {}
@@ -138,6 +154,24 @@ func _MonitoringService_GetSeries_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MonitoringService_GetMethods_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MonitoringMethodsReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MonitoringServiceServer).GetMethods(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MonitoringService_GetMethods_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MonitoringServiceServer).GetMethods(ctx, req.(*MonitoringMethodsReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // MonitoringService_ServiceDesc is the grpc.ServiceDesc for MonitoringService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -152,6 +186,10 @@ var MonitoringService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetSeries",
 			Handler:    _MonitoringService_GetSeries_Handler,
+		},
+		{
+			MethodName: "GetMethods",
+			Handler:    _MonitoringService_GetMethods_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

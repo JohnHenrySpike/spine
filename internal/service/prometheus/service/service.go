@@ -16,11 +16,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/samber/lo"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/rendau/spine/internal/errs"
 	promModel "github.com/rendau/spine/internal/service/prometheus/model"
 	localModel "github.com/rendau/spine/internal/service/prometheus/service/model"
+)
+
+const (
+	maxReturnedMethods = 300
+	topLeaderboardSize = 8
 )
 
 type Service struct {
@@ -72,15 +78,9 @@ func (s *Service) GetTopology(ctx context.Context, window string) (*promModel.To
 	edgesMap := make(map[edgeKey]*promModel.Edge)
 	getEdge := func(m map[string]string) *promModel.Edge {
 		k := edgeKey{
-			caller:   m["caller"],
-			target:   m["target"],
+			caller:   cmp.Or(m["caller"], "unknown"),
+			target:   cmp.Or(m["target"], "unknown"),
 			protocol: m["protocol"],
-		}
-		if k.caller == "" {
-			k.caller = "unknown"
-		}
-		if k.target == "" {
-			k.target = "unknown"
 		}
 		e, ok := edgesMap[k]
 		if !ok {
@@ -105,7 +105,7 @@ func (s *Service) GetTopology(ctx context.Context, window string) (*promModel.To
 		mu.Lock()
 		for _, sm := range samples {
 			if _, v, ok := localModel.ParsePromSamplePair(sm.Value); ok && v > 0 {
-				getEdge(sm.Metric).RPS = round4(v)
+				getEdge(sm.Metric).RPS = round6(v)
 			}
 		}
 		mu.Unlock()
@@ -121,7 +121,7 @@ func (s *Service) GetTopology(ctx context.Context, window string) (*promModel.To
 		mu.Lock()
 		for _, sm := range samples {
 			if _, v, ok := localModel.ParsePromSamplePair(sm.Value); ok && v > 0 {
-				getEdge(sm.Metric).ErrorRPS = round4(v)
+				getEdge(sm.Metric).ErrorRPS = round6(v)
 			}
 		}
 		mu.Unlock()
@@ -220,8 +220,8 @@ func (s *Service) GetTopology(ctx context.Context, window string) (*promModel.To
 	})
 
 	out.Edges = edges
-	out.Summary.TotalRPS = round4(totalRPS)
-	out.Summary.ErrorRPS = round4(totalErrRPS)
+	out.Summary.TotalRPS = round6(totalRPS)
+	out.Summary.ErrorRPS = round6(totalErrRPS)
 	if totalRPS > 0 {
 		out.Summary.ErrorRate = round4(min(totalErrRPS/totalRPS, 1))
 	}
@@ -229,20 +229,229 @@ func (s *Service) GetTopology(ctx context.Context, window string) (*promModel.To
 	return out, nil
 }
 
-func (s *Service) GetSeries(ctx context.Context, window, caller, target string) (*promModel.Series, error) {
+func (s *Service) GetMethods(ctx context.Context, filter promModel.MethodsFilter) (*promModel.MethodsOverview, error) {
+	win := normalizeWindow(filter.Window)
+	out := &promModel.MethodsOverview{
+		Configured: s.IsConfigured(),
+		Window:     win,
+	}
+	if !s.IsConfigured() {
+		return out, nil
+	}
+
+	baseFilter := buildLabelFilter(filter.Caller, filter.Target, filter.Protocol, "")
+	histFilter := appendFilter(baseFilter, `method!=""`)
+
+	type methodKey struct {
+		caller   string
+		target   string
+		protocol string
+		method   string
+	}
+	type rawCode struct {
+		code   string
+		status string
+		rps    float64
+	}
+	type methodAcc struct {
+		stat      promModel.MethodStat
+		rawRPS    float64
+		rawErrRPS float64
+		codes     []rawCode
+	}
+
+	var mu sync.Mutex
+	accMap := make(map[methodKey]*methodAcc)
+	getAcc := func(m map[string]string) *methodAcc {
+		k := methodKey{
+			caller:   cmp.Or(m["caller"], "unknown"),
+			target:   cmp.Or(m["target"], "unknown"),
+			protocol: m["protocol"],
+			method:   cmp.Or(m["method"], "OTHER"),
+		}
+		acc, ok := accMap[k]
+		if !ok {
+			acc = &methodAcc{
+				stat: promModel.MethodStat{
+					Caller:   k.caller,
+					Target:   k.target,
+					Protocol: k.protocol,
+					Method:   k.method,
+				},
+			}
+			accMap[k] = acc
+		}
+		return acc
+	}
+
+	g, gCtx := errgroup.WithContext(ctx)
+
+	// 1. RPS, ошибки и коды ответов по методам за один проход
+	g.Go(func() error {
+		expr := fmt.Sprintf(`sum by (caller, target, protocol, method, status, code) (rate(spine_request_total{%s}[%s]))`, baseFilter, win)
+		samples, err := s.instantQuery(gCtx, expr)
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		for _, sm := range samples {
+			if _, v, ok := localModel.ParsePromSamplePair(sm.Value); ok && v > 0 {
+				acc := getAcc(sm.Metric)
+				acc.rawRPS += v
+				st := sm.Metric["status"]
+				if st == "error" {
+					acc.rawErrRPS += v
+				}
+				acc.codes = append(acc.codes, rawCode{
+					code:   cmp.Or(sm.Metric["code"], "unknown"),
+					status: cmp.Or(st, "ok"),
+					rps:    v,
+				})
+			}
+		}
+		mu.Unlock()
+		return nil
+	})
+
+	// 2. Перцентили задержек по методам (p50, p95, p99)
+	for _, q := range []struct {
+		phi   string
+		apply func(st *promModel.MethodStat, ms float64)
+	}{
+		{"0.50", func(st *promModel.MethodStat, ms float64) { st.P50UpstreamMs = ms }},
+		{"0.95", func(st *promModel.MethodStat, ms float64) { st.P95UpstreamMs = ms }},
+		{"0.99", func(st *promModel.MethodStat, ms float64) { st.P99UpstreamMs = ms }},
+	} {
+		g.Go(func() error {
+			expr := fmt.Sprintf(`histogram_quantile(%s, sum by (caller, target, protocol, method, le) (rate(spine_upstream_duration_seconds_bucket{%s}[%s])))`, q.phi, histFilter, win)
+			samples, err := s.instantQuery(gCtx, expr)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			for _, sm := range samples {
+				if _, v, ok := localModel.ParsePromSamplePair(sm.Value); ok && v > 0 {
+					acc := getAcc(sm.Metric)
+					q.apply(&acc.stat, round3(v*1000))
+				}
+			}
+			mu.Unlock()
+			return nil
+		})
+	}
+
+	if err := g.Wait(); err != nil {
+		out.Available = false
+		out.ErrorMessage = err.Error()
+		return out, nil
+	}
+
+	out.Available = true
+	all := make([]promModel.MethodStat, 0, len(accMap))
+	for _, acc := range accMap {
+		if acc.rawRPS <= 0 && acc.rawErrRPS <= 0 {
+			continue
+		}
+		acc.stat.RPS = round6(acc.rawRPS)
+		acc.stat.ErrorRPS = round6(acc.rawErrRPS)
+		if acc.rawRPS > 0 {
+			acc.stat.ErrorRate = round4(min(acc.rawErrRPS/acc.rawRPS, 1))
+		}
+
+		slices.SortFunc(acc.codes, func(a, b rawCode) int {
+			if c := cmp.Compare(b.rps, a.rps); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.code, b.code)
+		})
+
+		acc.stat.Codes = lo.Map(acc.codes, func(rc rawCode, _ int) promModel.CodeStat {
+			var share float64
+			if acc.rawRPS > 0 {
+				share = round4(min(rc.rps/acc.rawRPS, 1))
+			}
+			return promModel.CodeStat{
+				Code:   rc.code,
+				Status: rc.status,
+				RPS:    round6(rc.rps),
+				Share:  share,
+			}
+		})
+
+		all = append(all, acc.stat)
+	}
+
+	// Основной список + Топ по нагрузке (RPS / RPM)
+	byRPS := slices.Clone(all)
+	slices.SortFunc(byRPS, func(a, b promModel.MethodStat) int {
+		if c := cmp.Compare(b.RPS, a.RPS); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.P95UpstreamMs, a.P95UpstreamMs); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Caller, b.Caller); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Target, b.Target); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Method, b.Method)
+	})
+	if len(byRPS) > maxReturnedMethods {
+		out.Methods = byRPS[:maxReturnedMethods]
+	} else {
+		out.Methods = byRPS
+	}
+	out.TopRPS = takeFirst(byRPS, topLeaderboardSize)
+
+	// Топ медленных запросов (по p95, затем p99)
+	bySlow := lo.Filter(all, func(v promModel.MethodStat, _ int) bool {
+		return v.P95UpstreamMs > 0
+	})
+	slices.SortFunc(bySlow, func(a, b promModel.MethodStat) int {
+		if c := cmp.Compare(b.P95UpstreamMs, a.P95UpstreamMs); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.P99UpstreamMs, a.P99UpstreamMs); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.RPS, a.RPS)
+	})
+	out.TopSlow = takeFirst(bySlow, topLeaderboardSize)
+
+	// Топ по ошибкам
+	byErr := lo.Filter(all, func(v promModel.MethodStat, _ int) bool {
+		return v.ErrorRPS > 0
+	})
+	slices.SortFunc(byErr, func(a, b promModel.MethodStat) int {
+		if c := cmp.Compare(b.ErrorRPS, a.ErrorRPS); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.ErrorRate, a.ErrorRate); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.RPS, a.RPS)
+	})
+	out.TopErrors = takeFirst(byErr, topLeaderboardSize)
+
+	return out, nil
+}
+
+func (s *Service) GetSeries(ctx context.Context, filter promModel.SeriesFilter) (*promModel.Series, error) {
 	out := &promModel.Series{}
 	if !s.IsConfigured() {
 		return out, nil
 	}
 
-	winDur, stepSec, rateWin := windowRangeParams(window)
+	winDur, stepSec, rateWin := windowRangeParams(filter.Window)
 	now := time.Now()
 	start := now.Add(-winDur).Unix()
 	end := now.Unix()
 
-	filter := buildLabelFilter(caller, target)
-	errFilter := appendFilter(filter, `status="error"`)
-	okFilter := appendFilter(filter, `status="ok"`)
+	lblFilter := buildLabelFilter(filter.Caller, filter.Target, filter.Protocol, filter.Method)
+	errFilter := appendFilter(lblFilter, `status="error"`)
+	okFilter := appendFilter(lblFilter, `status="ok"`)
 
 	rpsByTs := make(map[int64]*promModel.RPSPoint)
 	latByTs := make(map[int64]*promModel.LatencyPoint)
@@ -276,7 +485,7 @@ func (s *Service) GetSeries(ctx context.Context, window, caller, target string) 
 		for _, sm := range samples {
 			for _, pair := range sm.Values {
 				if ts, v, ok := localModel.ParsePromSamplePair(pair); ok {
-					getRPSPt(ts).OkRPS = round4(v)
+					getRPSPt(ts).OkRPS = round6(v)
 				}
 			}
 		}
@@ -293,7 +502,7 @@ func (s *Service) GetSeries(ctx context.Context, window, caller, target string) 
 		for _, sm := range samples {
 			for _, pair := range sm.Values {
 				if ts, v, ok := localModel.ParsePromSamplePair(pair); ok {
-					getRPSPt(ts).ErrRPS = round4(v)
+					getRPSPt(ts).ErrRPS = round6(v)
 				}
 			}
 		}
@@ -301,44 +510,39 @@ func (s *Service) GetSeries(ctx context.Context, window, caller, target string) 
 		return nil
 	})
 
-	g.Go(func() error {
-		expr := fmt.Sprintf(`histogram_quantile(0.50, sum by (le) (rate(spine_upstream_duration_seconds_bucket{%s}[%s])))`, filter, rateWin)
-		samples, err := s.rangeQuery(gCtx, expr, start, end, stepSec)
-		if err != nil {
-			return err
-		}
-		mu.Lock()
-		for _, sm := range samples {
-			for _, pair := range sm.Values {
-				if ts, v, ok := localModel.ParsePromSamplePair(pair); ok {
-					getLatPt(ts).P50UpstreamMs = round3(v * 1000)
+	for _, q := range []struct {
+		phi   string
+		apply func(pt *promModel.LatencyPoint, ms float64)
+	}{
+		{"0.50", func(pt *promModel.LatencyPoint, ms float64) { pt.P50UpstreamMs = ms }},
+		{"0.95", func(pt *promModel.LatencyPoint, ms float64) { pt.P95UpstreamMs = ms }},
+		{"0.99", func(pt *promModel.LatencyPoint, ms float64) { pt.P99UpstreamMs = ms }},
+	} {
+		g.Go(func() error {
+			expr := fmt.Sprintf(`histogram_quantile(%s, sum by (le) (rate(spine_upstream_duration_seconds_bucket{%s}[%s])))`, q.phi, lblFilter, rateWin)
+			samples, err := s.rangeQuery(gCtx, expr, start, end, stepSec)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			for _, sm := range samples {
+				for _, pair := range sm.Values {
+					if ts, v, ok := localModel.ParsePromSamplePair(pair); ok {
+						q.apply(getLatPt(ts), round3(v*1000))
+					}
 				}
 			}
-		}
-		mu.Unlock()
-		return nil
-	})
+			mu.Unlock()
+			return nil
+		})
+	}
 
 	g.Go(func() error {
-		expr := fmt.Sprintf(`histogram_quantile(0.95, sum by (le) (rate(spine_upstream_duration_seconds_bucket{%s}[%s])))`, filter, rateWin)
-		samples, err := s.rangeQuery(gCtx, expr, start, end, stepSec)
-		if err != nil {
-			return err
+		ovFilter := ""
+		if p, ok := quotePromLabelVal(filter.Protocol); ok {
+			ovFilter = "protocol=" + p
 		}
-		mu.Lock()
-		for _, sm := range samples {
-			for _, pair := range sm.Values {
-				if ts, v, ok := localModel.ParsePromSamplePair(pair); ok {
-					getLatPt(ts).P95UpstreamMs = round3(v * 1000)
-				}
-			}
-		}
-		mu.Unlock()
-		return nil
-	})
-
-	g.Go(func() error {
-		expr := fmt.Sprintf(`histogram_quantile(0.95, sum by (le) (rate(spine_proxy_overhead_seconds_bucket[%s])))`, rateWin)
+		expr := fmt.Sprintf(`histogram_quantile(0.95, sum by (le) (rate(spine_proxy_overhead_seconds_bucket{%s}[%s])))`, ovFilter, rateWin)
 		samples, err := s.rangeQuery(gCtx, expr, start, end, stepSec)
 		if err != nil {
 			return err
@@ -468,23 +672,32 @@ func windowRangeParams(w string) (dur time.Duration, stepSec int64, rateWin stri
 	}
 }
 
-func sanitizePromLabelVal(v string) string {
-	var b strings.Builder
-	for _, r := range strings.TrimSpace(v) {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
-			b.WriteRune(r)
+func quotePromLabelVal(v string) (string, bool) {
+	s := strings.TrimSpace(v)
+	if s == "" || len(s) > 200 {
+		return "", false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return "", false
 		}
 	}
-	return b.String()
+	return strconv.Quote(s), true
 }
 
-func buildLabelFilter(caller, target string) string {
+func buildLabelFilter(caller, target, protocol, method string) string {
 	var parts []string
-	if c := sanitizePromLabelVal(caller); c != "" {
-		parts = append(parts, fmt.Sprintf(`caller=%q`, c))
+	if q, ok := quotePromLabelVal(caller); ok {
+		parts = append(parts, "caller="+q)
 	}
-	if t := sanitizePromLabelVal(target); t != "" {
-		parts = append(parts, fmt.Sprintf(`target=%q`, t))
+	if q, ok := quotePromLabelVal(target); ok {
+		parts = append(parts, "target="+q)
+	}
+	if q, ok := quotePromLabelVal(protocol); ok {
+		parts = append(parts, "protocol="+q)
+	}
+	if q, ok := quotePromLabelVal(method); ok {
+		parts = append(parts, "method="+q)
 	}
 	return strings.Join(parts, ",")
 }
@@ -496,10 +709,21 @@ func appendFilter(base, extra string) string {
 	return base + "," + extra
 }
 
+func takeFirst[T any](items []T, n int) []T {
+	if len(items) <= n {
+		return items
+	}
+	return items[:n]
+}
+
 func round3(v float64) float64 {
 	return math.Round(v*1000) / 1000
 }
 
 func round4(v float64) float64 {
 	return math.Round(v*10000) / 10000
+}
+
+func round6(v float64) float64 {
+	return math.Round(v*1e6) / 1e6
 }

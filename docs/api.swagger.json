@@ -156,6 +156,54 @@
         ]
       }
     },
+    "/monitoring/method": {
+      "get": {
+        "operationId": "MonitoringService_GetMethods",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/spine_v1MonitoringMethodsRep"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "caller",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "protocol",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "MonitoringService"
+        ]
+      }
+    },
     "/monitoring/series": {
       "get": {
         "operationId": "MonitoringService_GetSeries",
@@ -188,6 +236,18 @@
           },
           {
             "name": "target",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "protocol",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "method",
             "in": "query",
             "required": false,
             "type": "string"
@@ -1162,6 +1222,25 @@
         }
       }
     },
+    "spine_v1MonitoringCodeStat": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "rps": {
+          "type": "number",
+          "format": "double"
+        },
+        "share": {
+          "type": "number",
+          "format": "double"
+        }
+      }
+    },
     "spine_v1MonitoringEdge": {
       "type": "object",
       "properties": {
@@ -1218,6 +1297,120 @@
         "p95_overhead_ms": {
           "type": "number",
           "format": "double"
+        },
+        "p99_upstream_ms": {
+          "type": "number",
+          "format": "double"
+        }
+      }
+    },
+    "spine_v1MonitoringMethodStat": {
+      "type": "object",
+      "properties": {
+        "caller": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "rps": {
+          "type": "number",
+          "format": "double"
+        },
+        "error_rps": {
+          "type": "number",
+          "format": "double"
+        },
+        "error_rate": {
+          "type": "number",
+          "format": "double"
+        },
+        "p50_upstream_ms": {
+          "type": "number",
+          "format": "double"
+        },
+        "p95_upstream_ms": {
+          "type": "number",
+          "format": "double"
+        },
+        "p99_upstream_ms": {
+          "type": "number",
+          "format": "double"
+        },
+        "codes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/spine_v1MonitoringCodeStat"
+          }
+        }
+      }
+    },
+    "spine_v1MonitoringMethodsRep": {
+      "type": "object",
+      "properties": {
+        "prometheus_configured": {
+          "type": "boolean"
+        },
+        "prometheus_available": {
+          "type": "boolean"
+        },
+        "error_message": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string"
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/spine_v1MonitoringMethodStat"
+          }
+        },
+        "top_rps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/spine_v1MonitoringMethodStat"
+          }
+        },
+        "top_slow": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/spine_v1MonitoringMethodStat"
+          }
+        },
+        "top_errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/spine_v1MonitoringMethodStat"
+          }
+        }
+      }
+    },
+    "spine_v1MonitoringNode": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "registered": {
+          "type": "boolean"
         }
       }
     },
@@ -1328,6 +1521,13 @@
           "items": {
             "type": "object",
             "$ref": "#/definitions/spine_v1MonitoringEdge"
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/spine_v1MonitoringNode"
           }
         }
       }

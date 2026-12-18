@@ -157,7 +157,8 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	route, targetLabel := s.resolveRoute(r.Host)
-	methodLabel := normalizeMethodLabel(r, isGRPC)
+	rawMethodLabel, httpVerb := NormalizeRouteLabel(r.Method, r.URL.Path, isGRPC)
+	methodLabel := s.methodLim.resolve(targetLabel, rawMethodLabel, isGRPC, httpVerb)
 
 	if route == nil {
 		s.observeRequest(protocol, caller, localConstant.TargetUnknown, methodLabel, isGRPC, http.StatusNotFound, codes.Unimplemented, totalStart, 0)
@@ -236,7 +237,7 @@ func (s *Service) observeRequest(
 
 	s.metrics.requestTotal.WithLabelValues(protocol, caller, target, method, statusLabel, codeLabel).Inc()
 	if upstreamDur > 0 {
-		s.metrics.upstreamDuration.WithLabelValues(protocol, caller, target).Observe(upstreamDur.Seconds())
+		s.metrics.upstreamDuration.WithLabelValues(protocol, caller, target, method).Observe(upstreamDur.Seconds())
 	}
 	s.metrics.proxyOverhead.WithLabelValues(protocol).Observe(overhead.Seconds())
 }
@@ -296,23 +297,6 @@ func stripPortAndDot(hostport string) string {
 func hasExplicitPort(host string) bool {
 	_, p, err := net.SplitHostPort(host)
 	return err == nil && p != ""
-}
-
-func normalizeMethodLabel(r *http.Request, isGRPC bool) string {
-	if isGRPC {
-		p := r.URL.Path
-		// gRPC путь имеет вид /package.Service/Method
-		if len(p) > 1 && len(p) <= 160 && p[0] == '/' && strings.Count(p, "/") == 2 {
-			return p
-		}
-		return "OTHER"
-	}
-	switch r.Method {
-	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch, http.MethodHead, http.MethodOptions:
-		return r.Method
-	default:
-		return "OTHER"
-	}
 }
 
 func parseGRPCCode(gs string, proxyFailed bool) codes.Code {

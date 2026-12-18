@@ -74,6 +74,7 @@ type MonitoringTopologyRep struct {
 	Window               string                 `protobuf:"bytes,4,opt,name=window,proto3" json:"window,omitempty"`
 	Summary              *MonitoringSummary     `protobuf:"bytes,5,opt,name=summary,proto3" json:"summary,omitempty"`
 	Edges                []*MonitoringEdge      `protobuf:"bytes,6,rep,name=edges,proto3" json:"edges,omitempty"`
+	Nodes                []*MonitoringNode      `protobuf:"bytes,7,rep,name=nodes,proto3" json:"nodes,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -150,6 +151,81 @@ func (x *MonitoringTopologyRep) GetEdges() []*MonitoringEdge {
 	return nil
 }
 
+func (x *MonitoringTopologyRep) GetNodes() []*MonitoringNode {
+	if x != nil {
+		return x.Nodes
+	}
+	return nil
+}
+
+type MonitoringNode struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	Registered    bool                   `protobuf:"varint,4,opt,name=registered,proto3" json:"registered,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MonitoringNode) Reset() {
+	*x = MonitoringNode{}
+	mi := &file_spine_v1_monitoring_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MonitoringNode) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MonitoringNode) ProtoMessage() {}
+
+func (x *MonitoringNode) ProtoReflect() protoreflect.Message {
+	mi := &file_spine_v1_monitoring_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MonitoringNode.ProtoReflect.Descriptor instead.
+func (*MonitoringNode) Descriptor() ([]byte, []int) {
+	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *MonitoringNode) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MonitoringNode) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *MonitoringNode) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *MonitoringNode) GetRegistered() bool {
+	if x != nil {
+		return x.Registered
+	}
+	return false
+}
+
 type MonitoringSummary struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	TotalRps       float64                `protobuf:"fixed64,1,opt,name=total_rps,json=totalRps,proto3" json:"total_rps,omitempty"`
@@ -168,7 +244,7 @@ type MonitoringSummary struct {
 
 func (x *MonitoringSummary) Reset() {
 	*x = MonitoringSummary{}
-	mi := &file_spine_v1_monitoring_proto_msgTypes[2]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -180,7 +256,7 @@ func (x *MonitoringSummary) String() string {
 func (*MonitoringSummary) ProtoMessage() {}
 
 func (x *MonitoringSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_spine_v1_monitoring_proto_msgTypes[2]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -193,7 +269,7 @@ func (x *MonitoringSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MonitoringSummary.ProtoReflect.Descriptor instead.
 func (*MonitoringSummary) Descriptor() ([]byte, []int) {
-	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{2}
+	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *MonitoringSummary) GetTotalRps() float64 {
@@ -283,7 +359,7 @@ type MonitoringEdge struct {
 
 func (x *MonitoringEdge) Reset() {
 	*x = MonitoringEdge{}
-	mi := &file_spine_v1_monitoring_proto_msgTypes[3]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -295,7 +371,7 @@ func (x *MonitoringEdge) String() string {
 func (*MonitoringEdge) ProtoMessage() {}
 
 func (x *MonitoringEdge) ProtoReflect() protoreflect.Message {
-	mi := &file_spine_v1_monitoring_proto_msgTypes[3]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -308,7 +384,7 @@ func (x *MonitoringEdge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MonitoringEdge.ProtoReflect.Descriptor instead.
 func (*MonitoringEdge) Descriptor() ([]byte, []int) {
-	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{3}
+	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *MonitoringEdge) GetCaller() string {
@@ -379,13 +455,15 @@ type MonitoringSeriesReq struct {
 	Window        *string                `protobuf:"bytes,1,opt,name=window,proto3,oneof" json:"window,omitempty"`
 	Caller        *string                `protobuf:"bytes,2,opt,name=caller,proto3,oneof" json:"caller,omitempty"`
 	Target        *string                `protobuf:"bytes,3,opt,name=target,proto3,oneof" json:"target,omitempty"`
+	Protocol      *string                `protobuf:"bytes,4,opt,name=protocol,proto3,oneof" json:"protocol,omitempty"`
+	Method        *string                `protobuf:"bytes,5,opt,name=method,proto3,oneof" json:"method,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MonitoringSeriesReq) Reset() {
 	*x = MonitoringSeriesReq{}
-	mi := &file_spine_v1_monitoring_proto_msgTypes[4]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -397,7 +475,7 @@ func (x *MonitoringSeriesReq) String() string {
 func (*MonitoringSeriesReq) ProtoMessage() {}
 
 func (x *MonitoringSeriesReq) ProtoReflect() protoreflect.Message {
-	mi := &file_spine_v1_monitoring_proto_msgTypes[4]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -410,7 +488,7 @@ func (x *MonitoringSeriesReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MonitoringSeriesReq.ProtoReflect.Descriptor instead.
 func (*MonitoringSeriesReq) Descriptor() ([]byte, []int) {
-	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{4}
+	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *MonitoringSeriesReq) GetWindow() string {
@@ -434,6 +512,20 @@ func (x *MonitoringSeriesReq) GetTarget() string {
 	return ""
 }
 
+func (x *MonitoringSeriesReq) GetProtocol() string {
+	if x != nil && x.Protocol != nil {
+		return *x.Protocol
+	}
+	return ""
+}
+
+func (x *MonitoringSeriesReq) GetMethod() string {
+	if x != nil && x.Method != nil {
+		return *x.Method
+	}
+	return ""
+}
+
 type MonitoringSeriesRep struct {
 	state               protoimpl.MessageState    `protogen:"open.v1"`
 	PrometheusAvailable bool                      `protobuf:"varint,1,opt,name=prometheus_available,json=prometheusAvailable,proto3" json:"prometheus_available,omitempty"`
@@ -445,7 +537,7 @@ type MonitoringSeriesRep struct {
 
 func (x *MonitoringSeriesRep) Reset() {
 	*x = MonitoringSeriesRep{}
-	mi := &file_spine_v1_monitoring_proto_msgTypes[5]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -457,7 +549,7 @@ func (x *MonitoringSeriesRep) String() string {
 func (*MonitoringSeriesRep) ProtoMessage() {}
 
 func (x *MonitoringSeriesRep) ProtoReflect() protoreflect.Message {
-	mi := &file_spine_v1_monitoring_proto_msgTypes[5]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -470,7 +562,7 @@ func (x *MonitoringSeriesRep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MonitoringSeriesRep.ProtoReflect.Descriptor instead.
 func (*MonitoringSeriesRep) Descriptor() ([]byte, []int) {
-	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{5}
+	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *MonitoringSeriesRep) GetPrometheusAvailable() bool {
@@ -505,7 +597,7 @@ type MonitoringRpsPoint struct {
 
 func (x *MonitoringRpsPoint) Reset() {
 	*x = MonitoringRpsPoint{}
-	mi := &file_spine_v1_monitoring_proto_msgTypes[6]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -517,7 +609,7 @@ func (x *MonitoringRpsPoint) String() string {
 func (*MonitoringRpsPoint) ProtoMessage() {}
 
 func (x *MonitoringRpsPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_spine_v1_monitoring_proto_msgTypes[6]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -530,7 +622,7 @@ func (x *MonitoringRpsPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MonitoringRpsPoint.ProtoReflect.Descriptor instead.
 func (*MonitoringRpsPoint) Descriptor() ([]byte, []int) {
-	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{6}
+	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *MonitoringRpsPoint) GetTsUnix() int64 {
@@ -560,13 +652,14 @@ type MonitoringLatencyPoint struct {
 	P50UpstreamMs float64                `protobuf:"fixed64,2,opt,name=p50_upstream_ms,json=p50UpstreamMs,proto3" json:"p50_upstream_ms,omitempty"`
 	P95UpstreamMs float64                `protobuf:"fixed64,3,opt,name=p95_upstream_ms,json=p95UpstreamMs,proto3" json:"p95_upstream_ms,omitempty"`
 	P95OverheadMs float64                `protobuf:"fixed64,4,opt,name=p95_overhead_ms,json=p95OverheadMs,proto3" json:"p95_overhead_ms,omitempty"`
+	P99UpstreamMs float64                `protobuf:"fixed64,5,opt,name=p99_upstream_ms,json=p99UpstreamMs,proto3" json:"p99_upstream_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MonitoringLatencyPoint) Reset() {
 	*x = MonitoringLatencyPoint{}
-	mi := &file_spine_v1_monitoring_proto_msgTypes[7]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -578,7 +671,7 @@ func (x *MonitoringLatencyPoint) String() string {
 func (*MonitoringLatencyPoint) ProtoMessage() {}
 
 func (x *MonitoringLatencyPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_spine_v1_monitoring_proto_msgTypes[7]
+	mi := &file_spine_v1_monitoring_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -591,7 +684,7 @@ func (x *MonitoringLatencyPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MonitoringLatencyPoint.ProtoReflect.Descriptor instead.
 func (*MonitoringLatencyPoint) Descriptor() ([]byte, []int) {
-	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{7}
+	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *MonitoringLatencyPoint) GetTsUnix() int64 {
@@ -622,6 +715,373 @@ func (x *MonitoringLatencyPoint) GetP95OverheadMs() float64 {
 	return 0
 }
 
+func (x *MonitoringLatencyPoint) GetP99UpstreamMs() float64 {
+	if x != nil {
+		return x.P99UpstreamMs
+	}
+	return 0
+}
+
+type MonitoringMethodsReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Window        *string                `protobuf:"bytes,1,opt,name=window,proto3,oneof" json:"window,omitempty"`
+	Caller        *string                `protobuf:"bytes,2,opt,name=caller,proto3,oneof" json:"caller,omitempty"`
+	Target        *string                `protobuf:"bytes,3,opt,name=target,proto3,oneof" json:"target,omitempty"`
+	Protocol      *string                `protobuf:"bytes,4,opt,name=protocol,proto3,oneof" json:"protocol,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MonitoringMethodsReq) Reset() {
+	*x = MonitoringMethodsReq{}
+	mi := &file_spine_v1_monitoring_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MonitoringMethodsReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MonitoringMethodsReq) ProtoMessage() {}
+
+func (x *MonitoringMethodsReq) ProtoReflect() protoreflect.Message {
+	mi := &file_spine_v1_monitoring_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MonitoringMethodsReq.ProtoReflect.Descriptor instead.
+func (*MonitoringMethodsReq) Descriptor() ([]byte, []int) {
+	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *MonitoringMethodsReq) GetWindow() string {
+	if x != nil && x.Window != nil {
+		return *x.Window
+	}
+	return ""
+}
+
+func (x *MonitoringMethodsReq) GetCaller() string {
+	if x != nil && x.Caller != nil {
+		return *x.Caller
+	}
+	return ""
+}
+
+func (x *MonitoringMethodsReq) GetTarget() string {
+	if x != nil && x.Target != nil {
+		return *x.Target
+	}
+	return ""
+}
+
+func (x *MonitoringMethodsReq) GetProtocol() string {
+	if x != nil && x.Protocol != nil {
+		return *x.Protocol
+	}
+	return ""
+}
+
+type MonitoringMethodsRep struct {
+	state                protoimpl.MessageState  `protogen:"open.v1"`
+	PrometheusConfigured bool                    `protobuf:"varint,1,opt,name=prometheus_configured,json=prometheusConfigured,proto3" json:"prometheus_configured,omitempty"`
+	PrometheusAvailable  bool                    `protobuf:"varint,2,opt,name=prometheus_available,json=prometheusAvailable,proto3" json:"prometheus_available,omitempty"`
+	ErrorMessage         string                  `protobuf:"bytes,3,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	Window               string                  `protobuf:"bytes,4,opt,name=window,proto3" json:"window,omitempty"`
+	Methods              []*MonitoringMethodStat `protobuf:"bytes,5,rep,name=methods,proto3" json:"methods,omitempty"`
+	TopRps               []*MonitoringMethodStat `protobuf:"bytes,6,rep,name=top_rps,json=topRps,proto3" json:"top_rps,omitempty"`
+	TopSlow              []*MonitoringMethodStat `protobuf:"bytes,7,rep,name=top_slow,json=topSlow,proto3" json:"top_slow,omitempty"`
+	TopErrors            []*MonitoringMethodStat `protobuf:"bytes,8,rep,name=top_errors,json=topErrors,proto3" json:"top_errors,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *MonitoringMethodsRep) Reset() {
+	*x = MonitoringMethodsRep{}
+	mi := &file_spine_v1_monitoring_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MonitoringMethodsRep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MonitoringMethodsRep) ProtoMessage() {}
+
+func (x *MonitoringMethodsRep) ProtoReflect() protoreflect.Message {
+	mi := &file_spine_v1_monitoring_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MonitoringMethodsRep.ProtoReflect.Descriptor instead.
+func (*MonitoringMethodsRep) Descriptor() ([]byte, []int) {
+	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *MonitoringMethodsRep) GetPrometheusConfigured() bool {
+	if x != nil {
+		return x.PrometheusConfigured
+	}
+	return false
+}
+
+func (x *MonitoringMethodsRep) GetPrometheusAvailable() bool {
+	if x != nil {
+		return x.PrometheusAvailable
+	}
+	return false
+}
+
+func (x *MonitoringMethodsRep) GetErrorMessage() string {
+	if x != nil {
+		return x.ErrorMessage
+	}
+	return ""
+}
+
+func (x *MonitoringMethodsRep) GetWindow() string {
+	if x != nil {
+		return x.Window
+	}
+	return ""
+}
+
+func (x *MonitoringMethodsRep) GetMethods() []*MonitoringMethodStat {
+	if x != nil {
+		return x.Methods
+	}
+	return nil
+}
+
+func (x *MonitoringMethodsRep) GetTopRps() []*MonitoringMethodStat {
+	if x != nil {
+		return x.TopRps
+	}
+	return nil
+}
+
+func (x *MonitoringMethodsRep) GetTopSlow() []*MonitoringMethodStat {
+	if x != nil {
+		return x.TopSlow
+	}
+	return nil
+}
+
+func (x *MonitoringMethodsRep) GetTopErrors() []*MonitoringMethodStat {
+	if x != nil {
+		return x.TopErrors
+	}
+	return nil
+}
+
+type MonitoringMethodStat struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Caller        string                 `protobuf:"bytes,1,opt,name=caller,proto3" json:"caller,omitempty"`
+	Target        string                 `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	Protocol      string                 `protobuf:"bytes,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	Method        string                 `protobuf:"bytes,4,opt,name=method,proto3" json:"method,omitempty"`
+	Rps           float64                `protobuf:"fixed64,5,opt,name=rps,proto3" json:"rps,omitempty"`
+	ErrorRps      float64                `protobuf:"fixed64,6,opt,name=error_rps,json=errorRps,proto3" json:"error_rps,omitempty"`
+	ErrorRate     float64                `protobuf:"fixed64,7,opt,name=error_rate,json=errorRate,proto3" json:"error_rate,omitempty"`
+	P50UpstreamMs float64                `protobuf:"fixed64,8,opt,name=p50_upstream_ms,json=p50UpstreamMs,proto3" json:"p50_upstream_ms,omitempty"`
+	P95UpstreamMs float64                `protobuf:"fixed64,9,opt,name=p95_upstream_ms,json=p95UpstreamMs,proto3" json:"p95_upstream_ms,omitempty"`
+	P99UpstreamMs float64                `protobuf:"fixed64,10,opt,name=p99_upstream_ms,json=p99UpstreamMs,proto3" json:"p99_upstream_ms,omitempty"`
+	Codes         []*MonitoringCodeStat  `protobuf:"bytes,11,rep,name=codes,proto3" json:"codes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MonitoringMethodStat) Reset() {
+	*x = MonitoringMethodStat{}
+	mi := &file_spine_v1_monitoring_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MonitoringMethodStat) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MonitoringMethodStat) ProtoMessage() {}
+
+func (x *MonitoringMethodStat) ProtoReflect() protoreflect.Message {
+	mi := &file_spine_v1_monitoring_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MonitoringMethodStat.ProtoReflect.Descriptor instead.
+func (*MonitoringMethodStat) Descriptor() ([]byte, []int) {
+	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *MonitoringMethodStat) GetCaller() string {
+	if x != nil {
+		return x.Caller
+	}
+	return ""
+}
+
+func (x *MonitoringMethodStat) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *MonitoringMethodStat) GetProtocol() string {
+	if x != nil {
+		return x.Protocol
+	}
+	return ""
+}
+
+func (x *MonitoringMethodStat) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *MonitoringMethodStat) GetRps() float64 {
+	if x != nil {
+		return x.Rps
+	}
+	return 0
+}
+
+func (x *MonitoringMethodStat) GetErrorRps() float64 {
+	if x != nil {
+		return x.ErrorRps
+	}
+	return 0
+}
+
+func (x *MonitoringMethodStat) GetErrorRate() float64 {
+	if x != nil {
+		return x.ErrorRate
+	}
+	return 0
+}
+
+func (x *MonitoringMethodStat) GetP50UpstreamMs() float64 {
+	if x != nil {
+		return x.P50UpstreamMs
+	}
+	return 0
+}
+
+func (x *MonitoringMethodStat) GetP95UpstreamMs() float64 {
+	if x != nil {
+		return x.P95UpstreamMs
+	}
+	return 0
+}
+
+func (x *MonitoringMethodStat) GetP99UpstreamMs() float64 {
+	if x != nil {
+		return x.P99UpstreamMs
+	}
+	return 0
+}
+
+func (x *MonitoringMethodStat) GetCodes() []*MonitoringCodeStat {
+	if x != nil {
+		return x.Codes
+	}
+	return nil
+}
+
+type MonitoringCodeStat struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Status        string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	Rps           float64                `protobuf:"fixed64,3,opt,name=rps,proto3" json:"rps,omitempty"`
+	Share         float64                `protobuf:"fixed64,4,opt,name=share,proto3" json:"share,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MonitoringCodeStat) Reset() {
+	*x = MonitoringCodeStat{}
+	mi := &file_spine_v1_monitoring_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MonitoringCodeStat) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MonitoringCodeStat) ProtoMessage() {}
+
+func (x *MonitoringCodeStat) ProtoReflect() protoreflect.Message {
+	mi := &file_spine_v1_monitoring_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MonitoringCodeStat.ProtoReflect.Descriptor instead.
+func (*MonitoringCodeStat) Descriptor() ([]byte, []int) {
+	return file_spine_v1_monitoring_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *MonitoringCodeStat) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *MonitoringCodeStat) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *MonitoringCodeStat) GetRps() float64 {
+	if x != nil {
+		return x.Rps
+	}
+	return 0
+}
+
+func (x *MonitoringCodeStat) GetShare() float64 {
+	if x != nil {
+		return x.Share
+	}
+	return 0
+}
+
 var File_spine_v1_monitoring_proto protoreflect.FileDescriptor
 
 const file_spine_v1_monitoring_proto_rawDesc = "" +
@@ -629,14 +1089,22 @@ const file_spine_v1_monitoring_proto_rawDesc = "" +
 	"\x19spine_v1/monitoring.proto\x12\bspine_v1\x1a\x1cgoogle/api/annotations.proto\"?\n" +
 	"\x15MonitoringTopologyReq\x12\x1b\n" +
 	"\x06window\x18\x01 \x01(\tH\x00R\x06window\x88\x01\x01B\t\n" +
-	"\a_window\"\xa3\x02\n" +
+	"\a_window\"\xd3\x02\n" +
 	"\x15MonitoringTopologyRep\x123\n" +
 	"\x15prometheus_configured\x18\x01 \x01(\bR\x14prometheusConfigured\x121\n" +
 	"\x14prometheus_available\x18\x02 \x01(\bR\x13prometheusAvailable\x12#\n" +
 	"\rerror_message\x18\x03 \x01(\tR\ferrorMessage\x12\x16\n" +
 	"\x06window\x18\x04 \x01(\tR\x06window\x125\n" +
 	"\asummary\x18\x05 \x01(\v2\x1b.spine_v1.MonitoringSummaryR\asummary\x12.\n" +
-	"\x05edges\x18\x06 \x03(\v2\x18.spine_v1.MonitoringEdgeR\x05edges\"\x85\x03\n" +
+	"\x05edges\x18\x06 \x03(\v2\x18.spine_v1.MonitoringEdgeR\x05edges\x12.\n" +
+	"\x05nodes\x18\a \x03(\v2\x18.spine_v1.MonitoringNodeR\x05nodes\"n\n" +
+	"\x0eMonitoringNode\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x1e\n" +
+	"\n" +
+	"registered\x18\x04 \x01(\bR\n" +
+	"registered\"\x85\x03\n" +
 	"\x11MonitoringSummary\x12\x1b\n" +
 	"\ttotal_rps\x18\x01 \x01(\x01R\btotalRps\x12\x1b\n" +
 	"\terror_rps\x18\x02 \x01(\x01R\berrorRps\x12\x1d\n" +
@@ -660,14 +1128,18 @@ const file_spine_v1_monitoring_proto_rawDesc = "" +
 	"error_rate\x18\x06 \x01(\x01R\terrorRate\x12&\n" +
 	"\x0fp50_upstream_ms\x18\a \x01(\x01R\rp50UpstreamMs\x12&\n" +
 	"\x0fp95_upstream_ms\x18\b \x01(\x01R\rp95UpstreamMs\x12&\n" +
-	"\x0fp99_upstream_ms\x18\t \x01(\x01R\rp99UpstreamMs\"\x8d\x01\n" +
+	"\x0fp99_upstream_ms\x18\t \x01(\x01R\rp99UpstreamMs\"\xe3\x01\n" +
 	"\x13MonitoringSeriesReq\x12\x1b\n" +
 	"\x06window\x18\x01 \x01(\tH\x00R\x06window\x88\x01\x01\x12\x1b\n" +
 	"\x06caller\x18\x02 \x01(\tH\x01R\x06caller\x88\x01\x01\x12\x1b\n" +
-	"\x06target\x18\x03 \x01(\tH\x02R\x06target\x88\x01\x01B\t\n" +
+	"\x06target\x18\x03 \x01(\tH\x02R\x06target\x88\x01\x01\x12\x1f\n" +
+	"\bprotocol\x18\x04 \x01(\tH\x03R\bprotocol\x88\x01\x01\x12\x1b\n" +
+	"\x06method\x18\x05 \x01(\tH\x04R\x06method\x88\x01\x01B\t\n" +
 	"\a_windowB\t\n" +
 	"\a_callerB\t\n" +
-	"\a_target\"\xce\x01\n" +
+	"\a_targetB\v\n" +
+	"\t_protocolB\t\n" +
+	"\a_method\"\xce\x01\n" +
 	"\x13MonitoringSeriesRep\x121\n" +
 	"\x14prometheus_available\x18\x01 \x01(\bR\x13prometheusAvailable\x12;\n" +
 	"\n" +
@@ -676,15 +1148,56 @@ const file_spine_v1_monitoring_proto_rawDesc = "" +
 	"\x12MonitoringRpsPoint\x12\x17\n" +
 	"\ats_unix\x18\x01 \x01(\x03R\x06tsUnix\x12\x15\n" +
 	"\x06ok_rps\x18\x02 \x01(\x01R\x05okRps\x12\x17\n" +
-	"\aerr_rps\x18\x03 \x01(\x01R\x06errRps\"\xa9\x01\n" +
+	"\aerr_rps\x18\x03 \x01(\x01R\x06errRps\"\xd1\x01\n" +
 	"\x16MonitoringLatencyPoint\x12\x17\n" +
 	"\ats_unix\x18\x01 \x01(\x03R\x06tsUnix\x12&\n" +
 	"\x0fp50_upstream_ms\x18\x02 \x01(\x01R\rp50UpstreamMs\x12&\n" +
 	"\x0fp95_upstream_ms\x18\x03 \x01(\x01R\rp95UpstreamMs\x12&\n" +
-	"\x0fp95_overhead_ms\x18\x04 \x01(\x01R\rp95OverheadMs2\xe9\x01\n" +
+	"\x0fp95_overhead_ms\x18\x04 \x01(\x01R\rp95OverheadMs\x12&\n" +
+	"\x0fp99_upstream_ms\x18\x05 \x01(\x01R\rp99UpstreamMs\"\xbc\x01\n" +
+	"\x14MonitoringMethodsReq\x12\x1b\n" +
+	"\x06window\x18\x01 \x01(\tH\x00R\x06window\x88\x01\x01\x12\x1b\n" +
+	"\x06caller\x18\x02 \x01(\tH\x01R\x06caller\x88\x01\x01\x12\x1b\n" +
+	"\x06target\x18\x03 \x01(\tH\x02R\x06target\x88\x01\x01\x12\x1f\n" +
+	"\bprotocol\x18\x04 \x01(\tH\x03R\bprotocol\x88\x01\x01B\t\n" +
+	"\a_windowB\t\n" +
+	"\a_callerB\t\n" +
+	"\a_targetB\v\n" +
+	"\t_protocol\"\xa8\x03\n" +
+	"\x14MonitoringMethodsRep\x123\n" +
+	"\x15prometheus_configured\x18\x01 \x01(\bR\x14prometheusConfigured\x121\n" +
+	"\x14prometheus_available\x18\x02 \x01(\bR\x13prometheusAvailable\x12#\n" +
+	"\rerror_message\x18\x03 \x01(\tR\ferrorMessage\x12\x16\n" +
+	"\x06window\x18\x04 \x01(\tR\x06window\x128\n" +
+	"\amethods\x18\x05 \x03(\v2\x1e.spine_v1.MonitoringMethodStatR\amethods\x127\n" +
+	"\atop_rps\x18\x06 \x03(\v2\x1e.spine_v1.MonitoringMethodStatR\x06topRps\x129\n" +
+	"\btop_slow\x18\a \x03(\v2\x1e.spine_v1.MonitoringMethodStatR\atopSlow\x12=\n" +
+	"\n" +
+	"top_errors\x18\b \x03(\v2\x1e.spine_v1.MonitoringMethodStatR\ttopErrors\"\xf4\x02\n" +
+	"\x14MonitoringMethodStat\x12\x16\n" +
+	"\x06caller\x18\x01 \x01(\tR\x06caller\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\tR\x06target\x12\x1a\n" +
+	"\bprotocol\x18\x03 \x01(\tR\bprotocol\x12\x16\n" +
+	"\x06method\x18\x04 \x01(\tR\x06method\x12\x10\n" +
+	"\x03rps\x18\x05 \x01(\x01R\x03rps\x12\x1b\n" +
+	"\terror_rps\x18\x06 \x01(\x01R\berrorRps\x12\x1d\n" +
+	"\n" +
+	"error_rate\x18\a \x01(\x01R\terrorRate\x12&\n" +
+	"\x0fp50_upstream_ms\x18\b \x01(\x01R\rp50UpstreamMs\x12&\n" +
+	"\x0fp95_upstream_ms\x18\t \x01(\x01R\rp95UpstreamMs\x12&\n" +
+	"\x0fp99_upstream_ms\x18\n" +
+	" \x01(\x01R\rp99UpstreamMs\x122\n" +
+	"\x05codes\x18\v \x03(\v2\x1c.spine_v1.MonitoringCodeStatR\x05codes\"h\n" +
+	"\x12MonitoringCodeStat\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x10\n" +
+	"\x03rps\x18\x03 \x01(\x01R\x03rps\x12\x14\n" +
+	"\x05share\x18\x04 \x01(\x01R\x05share2\xd3\x02\n" +
 	"\x11MonitoringService\x12m\n" +
 	"\vGetTopology\x12\x1f.spine_v1.MonitoringTopologyReq\x1a\x1f.spine_v1.MonitoringTopologyRep\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/monitoring/topology\x12e\n" +
-	"\tGetSeries\x12\x1d.spine_v1.MonitoringSeriesReq\x1a\x1d.spine_v1.MonitoringSeriesRep\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/monitoring/seriesB\vZ\t/spine_v1b\x06proto3"
+	"\tGetSeries\x12\x1d.spine_v1.MonitoringSeriesReq\x1a\x1d.spine_v1.MonitoringSeriesRep\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/monitoring/series\x12h\n" +
+	"\n" +
+	"GetMethods\x12\x1e.spine_v1.MonitoringMethodsReq\x1a\x1e.spine_v1.MonitoringMethodsRep\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/monitoring/methodB\vZ\t/spine_v1b\x06proto3"
 
 var (
 	file_spine_v1_monitoring_proto_rawDescOnce sync.Once
@@ -698,31 +1211,44 @@ func file_spine_v1_monitoring_proto_rawDescGZIP() []byte {
 	return file_spine_v1_monitoring_proto_rawDescData
 }
 
-var file_spine_v1_monitoring_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_spine_v1_monitoring_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_spine_v1_monitoring_proto_goTypes = []any{
 	(*MonitoringTopologyReq)(nil),  // 0: spine_v1.MonitoringTopologyReq
 	(*MonitoringTopologyRep)(nil),  // 1: spine_v1.MonitoringTopologyRep
-	(*MonitoringSummary)(nil),      // 2: spine_v1.MonitoringSummary
-	(*MonitoringEdge)(nil),         // 3: spine_v1.MonitoringEdge
-	(*MonitoringSeriesReq)(nil),    // 4: spine_v1.MonitoringSeriesReq
-	(*MonitoringSeriesRep)(nil),    // 5: spine_v1.MonitoringSeriesRep
-	(*MonitoringRpsPoint)(nil),     // 6: spine_v1.MonitoringRpsPoint
-	(*MonitoringLatencyPoint)(nil), // 7: spine_v1.MonitoringLatencyPoint
+	(*MonitoringNode)(nil),         // 2: spine_v1.MonitoringNode
+	(*MonitoringSummary)(nil),      // 3: spine_v1.MonitoringSummary
+	(*MonitoringEdge)(nil),         // 4: spine_v1.MonitoringEdge
+	(*MonitoringSeriesReq)(nil),    // 5: spine_v1.MonitoringSeriesReq
+	(*MonitoringSeriesRep)(nil),    // 6: spine_v1.MonitoringSeriesRep
+	(*MonitoringRpsPoint)(nil),     // 7: spine_v1.MonitoringRpsPoint
+	(*MonitoringLatencyPoint)(nil), // 8: spine_v1.MonitoringLatencyPoint
+	(*MonitoringMethodsReq)(nil),   // 9: spine_v1.MonitoringMethodsReq
+	(*MonitoringMethodsRep)(nil),   // 10: spine_v1.MonitoringMethodsRep
+	(*MonitoringMethodStat)(nil),   // 11: spine_v1.MonitoringMethodStat
+	(*MonitoringCodeStat)(nil),     // 12: spine_v1.MonitoringCodeStat
 }
 var file_spine_v1_monitoring_proto_depIdxs = []int32{
-	2, // 0: spine_v1.MonitoringTopologyRep.summary:type_name -> spine_v1.MonitoringSummary
-	3, // 1: spine_v1.MonitoringTopologyRep.edges:type_name -> spine_v1.MonitoringEdge
-	6, // 2: spine_v1.MonitoringSeriesRep.rps_points:type_name -> spine_v1.MonitoringRpsPoint
-	7, // 3: spine_v1.MonitoringSeriesRep.latency_points:type_name -> spine_v1.MonitoringLatencyPoint
-	0, // 4: spine_v1.MonitoringService.GetTopology:input_type -> spine_v1.MonitoringTopologyReq
-	4, // 5: spine_v1.MonitoringService.GetSeries:input_type -> spine_v1.MonitoringSeriesReq
-	1, // 6: spine_v1.MonitoringService.GetTopology:output_type -> spine_v1.MonitoringTopologyRep
-	5, // 7: spine_v1.MonitoringService.GetSeries:output_type -> spine_v1.MonitoringSeriesRep
-	6, // [6:8] is the sub-list for method output_type
-	4, // [4:6] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	3,  // 0: spine_v1.MonitoringTopologyRep.summary:type_name -> spine_v1.MonitoringSummary
+	4,  // 1: spine_v1.MonitoringTopologyRep.edges:type_name -> spine_v1.MonitoringEdge
+	2,  // 2: spine_v1.MonitoringTopologyRep.nodes:type_name -> spine_v1.MonitoringNode
+	7,  // 3: spine_v1.MonitoringSeriesRep.rps_points:type_name -> spine_v1.MonitoringRpsPoint
+	8,  // 4: spine_v1.MonitoringSeriesRep.latency_points:type_name -> spine_v1.MonitoringLatencyPoint
+	11, // 5: spine_v1.MonitoringMethodsRep.methods:type_name -> spine_v1.MonitoringMethodStat
+	11, // 6: spine_v1.MonitoringMethodsRep.top_rps:type_name -> spine_v1.MonitoringMethodStat
+	11, // 7: spine_v1.MonitoringMethodsRep.top_slow:type_name -> spine_v1.MonitoringMethodStat
+	11, // 8: spine_v1.MonitoringMethodsRep.top_errors:type_name -> spine_v1.MonitoringMethodStat
+	12, // 9: spine_v1.MonitoringMethodStat.codes:type_name -> spine_v1.MonitoringCodeStat
+	0,  // 10: spine_v1.MonitoringService.GetTopology:input_type -> spine_v1.MonitoringTopologyReq
+	5,  // 11: spine_v1.MonitoringService.GetSeries:input_type -> spine_v1.MonitoringSeriesReq
+	9,  // 12: spine_v1.MonitoringService.GetMethods:input_type -> spine_v1.MonitoringMethodsReq
+	1,  // 13: spine_v1.MonitoringService.GetTopology:output_type -> spine_v1.MonitoringTopologyRep
+	6,  // 14: spine_v1.MonitoringService.GetSeries:output_type -> spine_v1.MonitoringSeriesRep
+	10, // 15: spine_v1.MonitoringService.GetMethods:output_type -> spine_v1.MonitoringMethodsRep
+	13, // [13:16] is the sub-list for method output_type
+	10, // [10:13] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_spine_v1_monitoring_proto_init() }
@@ -731,14 +1257,15 @@ func file_spine_v1_monitoring_proto_init() {
 		return
 	}
 	file_spine_v1_monitoring_proto_msgTypes[0].OneofWrappers = []any{}
-	file_spine_v1_monitoring_proto_msgTypes[4].OneofWrappers = []any{}
+	file_spine_v1_monitoring_proto_msgTypes[5].OneofWrappers = []any{}
+	file_spine_v1_monitoring_proto_msgTypes[9].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_spine_v1_monitoring_proto_rawDesc), len(file_spine_v1_monitoring_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

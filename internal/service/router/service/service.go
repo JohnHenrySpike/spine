@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 
 	snapshotModel "github.com/rendau/spine/internal/domain/snapshot/model"
+	localConstant "github.com/rendau/spine/internal/service/router/service/constant"
 )
 
 type Config struct {
@@ -46,6 +47,7 @@ type Service struct {
 	transport  *balancingTransport
 	proxy      *httputil.ReverseProxy
 	metrics    *routerMetrics
+	methodLim  *methodLimiter
 
 	snapshot         atomic.Pointer[compiledSnapshot]
 	lastApplyUnix    atomic.Int64
@@ -93,6 +95,7 @@ func New(cfg Config, discovery DiscoveryI, reg prometheus.Registerer) (*Service,
 		quarantine:   quarantine,
 		transport:    transport,
 		metrics:      m,
+		methodLim:    newMethodLimiter(localConstant.MaxTrackedMethodsPerTarget),
 		syncCtx:      syncCtx,
 		syncCancel:   syncCancel,
 	}

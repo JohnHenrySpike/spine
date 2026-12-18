@@ -766,9 +766,11 @@ func (s *sessionServer) getTopology(ctx context.Context, req *mcpsdk.CallToolReq
 }
 
 type SeriesIn struct {
-	Window string `json:"window,omitempty" jsonschema:"time window: '5m' | '15m' (default) | '1h' | '24h'"`
-	Caller string `json:"caller,omitempty" jsonschema:"optional caller pod/service filter"`
-	Target string `json:"target,omitempty" jsonschema:"optional target service alias filter"`
+	Window   string `json:"window,omitempty" jsonschema:"time window: '5m' | '15m' (default) | '1h' | '24h'"`
+	Caller   string `json:"caller,omitempty" jsonschema:"optional caller pod/service filter"`
+	Target   string `json:"target,omitempty" jsonschema:"optional target service alias filter"`
+	Protocol string `json:"protocol,omitempty" jsonschema:"optional protocol filter: 'http' | 'grpc'"`
+	Method   string `json:"method,omitempty" jsonschema:"optional normalized method/route filter"`
 }
 
 type RpsPointOut struct {
@@ -781,6 +783,7 @@ type LatencyPointOut struct {
 	Ts            string  `json:"ts"`
 	P50UpstreamMs float64 `json:"p50_upstream_ms"`
 	P95UpstreamMs float64 `json:"p95_upstream_ms"`
+	P99UpstreamMs float64 `json:"p99_upstream_ms"`
 	P95OverheadMs float64 `json:"p95_overhead_ms"`
 }
 
@@ -797,7 +800,13 @@ func (s *sessionServer) getTrafficSeries(ctx context.Context, req *mcpsdk.CallTo
 	}
 
 	win := cmp.Or(strings.TrimSpace(in.Window), "15m")
-	res, err := s.h.monitoringUc.GetSeries(ctx, win, strings.TrimSpace(in.Caller), strings.TrimSpace(in.Target))
+	res, err := s.h.monitoringUc.GetSeries(ctx, promModel.SeriesFilter{
+		Window:   win,
+		Caller:   strings.TrimSpace(in.Caller),
+		Target:   strings.TrimSpace(in.Target),
+		Protocol: strings.TrimSpace(in.Protocol),
+		Method:   strings.TrimSpace(in.Method),
+	})
 	if err != nil {
 		return nil, SeriesOut{}, toolErr(err)
 	}
@@ -816,6 +825,7 @@ func (s *sessionServer) getTrafficSeries(ctx context.Context, req *mcpsdk.CallTo
 				Ts:            time.Unix(p.TsUnix, 0).Format(time.RFC3339),
 				P50UpstreamMs: p.P50UpstreamMs,
 				P95UpstreamMs: p.P95UpstreamMs,
+				P99UpstreamMs: p.P99UpstreamMs,
 				P95OverheadMs: p.P95OverheadMs,
 			}
 		}),

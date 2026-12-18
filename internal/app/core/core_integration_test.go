@@ -143,7 +143,7 @@ func TestCoreAndRouterEndToEnd(t *testing.T) {
 	routerUC := usecaseRouterP.New(routerHub, snapPub, sessionSvc)
 
 	promSvc := servicePrometheusServiceP.New(promMock.URL)
-	monUC := usecaseMonitoringP.New(promSvc, sessionSvc)
+	monUC := usecaseMonitoringP.New(promSvc, svcSvc, sessionSvc)
 
 	const routerSecret = "router-shared-secret"
 	grpcSrv := appCore.NewGrpcServer("test-core", routerSecret, usrUC.ResolveSessionContext, func(server *grpc.Server) {

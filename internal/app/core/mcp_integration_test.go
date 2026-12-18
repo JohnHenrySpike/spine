@@ -151,7 +151,7 @@ func TestMcpOAuthAndApiKeyEndToEnd(t *testing.T) {
 	routerHub := serviceRouterhubServiceP.New()
 	routerUC := usecaseRouterP.New(routerHub, snapPub, sessionSvc)
 	promSvc := servicePrometheusServiceP.New(promMock.URL)
-	monUC := usecaseMonitoringP.New(promSvc, sessionSvc)
+	monUC := usecaseMonitoringP.New(promSvc, svcSvc, sessionSvc)
 
 	apiKeyRepo := domainApikeyRepoDbP.New(pool)
 	apiKeySvc := domainApikeyServiceP.New(apiKeyRepo)

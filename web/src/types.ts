@@ -136,6 +136,13 @@ export interface MonitoringEdge {
   p99_upstream_ms: number
 }
 
+export interface MonitoringNode {
+  name: string
+  title: string
+  kind: string
+  registered: boolean
+}
+
 export interface MonitoringTopologyRep {
   prometheus_configured: boolean
   prometheus_available: boolean
@@ -143,6 +150,7 @@ export interface MonitoringTopologyRep {
   window: string
   summary: MonitoringSummary
   edges: MonitoringEdge[]
+  nodes?: MonitoringNode[]
 }
 
 export interface MonitoringRpsPoint {
@@ -155,6 +163,7 @@ export interface MonitoringLatencyPoint {
   ts_unix: string | number
   p50_upstream_ms: number
   p95_upstream_ms: number
+  p99_upstream_ms?: number
   p95_overhead_ms: number
 }
 
@@ -162,6 +171,38 @@ export interface MonitoringSeriesRep {
   prometheus_available: boolean
   rps_points: MonitoringRpsPoint[]
   latency_points: MonitoringLatencyPoint[]
+}
+
+export interface MonitoringCodeStat {
+  code: string
+  status: string
+  rps: number
+  share: number
+}
+
+export interface MonitoringMethodStat {
+  caller: string
+  target: string
+  protocol: string
+  method: string
+  rps: number
+  error_rps: number
+  error_rate: number
+  p50_upstream_ms: number
+  p95_upstream_ms: number
+  p99_upstream_ms: number
+  codes?: MonitoringCodeStat[]
+}
+
+export interface MonitoringMethodsRep {
+  prometheus_configured: boolean
+  prometheus_available: boolean
+  error_message: string
+  window: string
+  methods: MonitoringMethodStat[]
+  top_rps: MonitoringMethodStat[]
+  top_slow: MonitoringMethodStat[]
+  top_errors: MonitoringMethodStat[]
 }
 
 export interface ApiKeyMain {
