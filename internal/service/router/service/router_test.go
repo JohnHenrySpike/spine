@@ -9,8 +9,12 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -709,4 +713,186 @@ func matchLabels(pairs []*dto.LabelPair, want map[string]string) bool {
 		}
 	}
 	return true
+}
+
+func TestRouter_EdgeGatewayIntegration_XForwardedAndWebSocketUpgrade(t *testing.T) {
+	var mu sync.Mutex
+	var lastXFF, lastXFP, lastXFH, lastHost string
+
+	backendLis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer backendLis.Close()
+
+	backendSrv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			lastXFF = r.Header.Get("X-Forwarded-For")
+			lastXFP = r.Header.Get("X-Forwarded-Proto")
+			lastXFH = r.Header.Get("X-Forwarded-Host")
+			lastHost = r.Host
+			mu.Unlock()
+
+			if r.URL.Path == "/ws" && r.Header.Get("Upgrade") == "websocket" {
+				rc := http.NewResponseController(w)
+				conn, brw, hErr := rc.Hijack()
+				if hErr != nil {
+					http.Error(w, hErr.Error(), http.StatusInternalServerError)
+					return
+				}
+				defer conn.Close()
+
+				_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+				_ = brw.Flush()
+
+				buf := make([]byte, 64)
+				for {
+					n, rErr := brw.Read(buf)
+					if n > 0 {
+						_, _ = conn.Write(append([]byte("echo:"), buf[:n]...))
+					}
+					if rErr != nil {
+						return
+					}
+				}
+			}
+
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		}),
+	}
+	go func() { _ = backendSrv.Serve(backendLis) }()
+	defer backendSrv.Close()
+
+	_, portStr, err := net.SplitHostPort(backendLis.Addr().String())
+	require.NoError(t, err)
+	upPort, err := strconv.Atoi(portStr)
+	require.NoError(t, err)
+
+	disc := newFakeDiscovery()
+	disc.SetCaller("127.0.0.1", "ruto-gateway")
+	disc.SetPods("default", "ws-svc", []string{"127.0.0.1"})
+
+	reg := prometheus.NewRegistry()
+	rtr, err := routerSvc.New(routerSvc.Config{
+		ProxyAddr:         "127.0.0.1:0",
+		SpineDomain:       "spine.dev.local",
+		SnapshotCachePath: filepath.Join(t.TempDir(), "snap.json"),
+		MaxConnsPerHost:   128,
+	}, disc, reg)
+	require.NoError(t, rtr.ApplySnapshot(&snapshotModel.Snapshot{
+		Version: 1,
+		Hash:    "ws1",
+		Services: []snapshotModel.ServiceRoute{
+			{
+				Id:           1,
+				Alias:        "ws-svc",
+				Kind:         constant.SvcKindK8s,
+				K8sNamespace: "default",
+				K8sService:   "ws-svc",
+				HttpPort:     int32(upPort),
+				Enabled:      true,
+			},
+		},
+	}, false))
+	require.NoError(t, rtr.Start())
+	defer func() { _ = rtr.Stop(5 * time.Second) }()
+
+	// 1. Прямой внутренний вызов без входящих X-Forwarded-*
+	hc := newTestHTTPClient()
+	directReq, err := http.NewRequest(http.MethodGet, "http://"+rtr.ProxyAddr()+"/ping", nil)
+	require.NoError(t, err)
+	directReq.Host = "ws-svc.spine.dev.local"
+	directResp, err := hc.Do(directReq)
+	require.NoError(t, err)
+	_ = directResp.Body.Close()
+	require.Equal(t, http.StatusOK, directResp.StatusCode)
+
+	mu.Lock()
+	assert.Equal(t, "127.0.0.1", lastXFF)
+	assert.Equal(t, "http", lastXFP)
+	assert.Equal(t, "ws-svc.spine.dev.local", lastXFH)
+	assert.Equal(t, "ws-svc.spine.dev.local", lastHost)
+	mu.Unlock()
+
+	// 2. Имитация ruto-gateway перед spine-router (каскадный ReverseProxy)
+	spineTargetURL, err := url.Parse("http://" + rtr.ProxyAddr())
+	require.NoError(t, err)
+	rutoProxy := &httputil.ReverseProxy{
+		Transport: hc.Transport,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(spineTargetURL)
+			pr.Out.Host = "ws-svc.spine.dev.local"
+			pr.Out.Header["X-Forwarded-For"] = pr.In.Header["X-Forwarded-For"]
+			pr.SetXForwarded()
+			for _, name := range []string{"X-Forwarded-Proto", "X-Forwarded-Host"} {
+				if vals := pr.In.Header.Values(name); len(vals) > 0 {
+					pr.Out.Header[name] = vals
+				}
+			}
+		},
+	}
+	rutoEdgeSrv := httptest.NewServer(rutoProxy)
+	defer rutoEdgeSrv.Close()
+
+	edgeReq, err := http.NewRequest(http.MethodGet, rutoEdgeSrv.URL+"/ping", nil)
+	require.NoError(t, err)
+	edgeReq.Header.Set("X-Forwarded-For", "85.117.10.20")
+	edgeReq.Header.Set("X-Forwarded-Proto", "https")
+	edgeReq.Header.Set("X-Forwarded-Host", "api.test.mdev.kz")
+	edgeResp, err := hc.Do(edgeReq)
+	require.NoError(t, err)
+	_ = edgeResp.Body.Close()
+	require.Equal(t, http.StatusOK, edgeResp.StatusCode)
+
+	mu.Lock()
+	assert.Equal(t, "85.117.10.20, 127.0.0.1, 127.0.0.1", lastXFF)
+	assert.Equal(t, "https", lastXFP)
+	assert.Equal(t, "api.test.mdev.kz", lastXFH)
+	mu.Unlock()
+
+	// 3. Двунаправленный WebSocket Upgrade (101 Switching Protocols) через rutoEdge -> spine-router -> backend
+	_, edgeAddr, _ := strings.Cut(rutoEdgeSrv.URL, "http://")
+	rawConn, err := net.DialTimeout("tcp", edgeAddr, 2*time.Second)
+	require.NoError(t, err)
+	defer rawConn.Close()
+	_ = rawConn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	upgradeReq := "GET /ws HTTP/1.1\r\n" +
+		"Host: api.test.mdev.kz\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Upgrade: websocket\r\n" +
+		"X-Forwarded-For: 85.117.10.20\r\n" +
+		"X-Forwarded-Proto: https\r\n" +
+		"X-Forwarded-Host: api.test.mdev.kz\r\n\r\n"
+	_, err = rawConn.Write([]byte(upgradeReq))
+	require.NoError(t, err)
+
+	respBuf := make([]byte, 512)
+	n, err := rawConn.Read(respBuf)
+	require.NoError(t, err)
+	require.Contains(t, string(respBuf[:n]), "101 Switching Protocols")
+
+	for _, msg := range []string{"frame-1", "frame-2"} {
+		_, err = rawConn.Write([]byte(msg))
+		require.NoError(t, err)
+		rn, rErr := rawConn.Read(respBuf)
+		require.NoError(t, rErr)
+		assert.Equal(t, "echo:"+msg, string(respBuf[:rn]))
+	}
+	_ = rawConn.Close()
+
+	// Ждём финализации метрики после закрытия upgraded-соединения
+	require.Eventually(t, func() bool {
+		mfs, gErr := reg.Gather()
+		if gErr != nil {
+			return false
+		}
+		return findCounterValue(mfs, "spine_request_total", map[string]string{
+			"protocol": "http",
+			"caller":   "ruto-gateway",
+			"target":   "ws-svc",
+			"status":   "ok",
+			"code":     "101",
+		}) == 1
+	}, 2*time.Second, 20*time.Millisecond)
 }

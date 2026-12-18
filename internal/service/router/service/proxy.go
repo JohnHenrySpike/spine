@@ -56,7 +56,17 @@ func (s *Service) newReverseProxy() *httputil.ReverseProxy {
 			preq.Out.URL.RawPath = preq.In.URL.RawPath
 			preq.Out.URL.RawQuery = preq.In.URL.RawQuery
 			preq.Out.Host = preq.In.Host
+
+			// Сохраняем цепочку клиентского IP и оригинальные схему/хост от внешнего шлюза (ruto-gateway).
+			if xff := preq.In.Header["X-Forwarded-For"]; len(xff) > 0 {
+				preq.Out.Header["X-Forwarded-For"] = append([]string(nil), xff...)
+			}
 			preq.SetXForwarded()
+			for _, hdr := range []string{"X-Forwarded-Proto", "X-Forwarded-Host"} {
+				if vals := preq.In.Header.Values(hdr); len(vals) > 0 {
+					preq.Out.Header[hdr] = append([]string(nil), vals...)
+				}
+			}
 
 			// gRPC over HTTP/2 требует сохранения TE: trailers, который ReverseProxy удаляет как hop-by-hop.
 			if isGRPCRequest(preq.In) || strings.EqualFold(preq.In.Header.Get("TE"), "trailers") {
@@ -191,6 +201,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		isGRPC: isGRPC,
 	}
 
+	// Для HTTP/1.1 мягко закрываем keep-alive соединение заголовком ответа, чтобы клиент (например, ruto-gateway)
+	// не попал в гонку переиспользования закрываемого сокета на неидемпотентном POST-запросе.
+	if r.ProtoMajor == 1 && !isUpgradeRequest(r) && (s.draining.Load() || isRetiringEpoch(r.Context())) {
+		w.Header().Set("Connection", "close")
+	}
+
 	ctx := context.WithValue(r.Context(), reqMetaKey{}, meta)
 	s.proxy.ServeHTTP(w, r.WithContext(ctx))
 
@@ -228,7 +244,7 @@ func (s *Service) observeRequest(
 		}
 	} else {
 		codeLabel = strconv.Itoa(httpCode)
-		if httpCode >= 200 && httpCode < 400 {
+		if httpCode == http.StatusSwitchingProtocols || (httpCode >= 200 && httpCode < 400) {
 			statusLabel = "ok"
 		} else {
 			statusLabel = "error"
@@ -281,6 +297,10 @@ func (s *Service) resolveRoute(hostHeader string) (*compiledRoute, string) {
 func isGRPCRequest(r *http.Request) bool {
 	ct := r.Header.Get("Content-Type")
 	return len(ct) >= 16 && strings.EqualFold(ct[:16], "application/grpc")
+}
+
+func isUpgradeRequest(r *http.Request) bool {
+	return r.Header.Get("Upgrade") != ""
 }
 
 func stripPortAndDot(hostport string) string {

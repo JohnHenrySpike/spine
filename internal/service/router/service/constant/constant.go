@@ -8,8 +8,8 @@ const (
 
 	DefaultDialTimeout         = 2_000 // ms
 	DefaultTLSHandshakeTimeout = 2_000 // ms
-	DefaultMaxConnsPerHost     = 20
-	DefaultMaxIdleConnsPerHost = 20
+	DefaultMaxConnsPerHost     = 200
+	DefaultMaxIdleConnsPerHost = 200
 
 	HeartbeatInterval    = 10 // seconds
 	FallbackPollInterval = 15 // seconds

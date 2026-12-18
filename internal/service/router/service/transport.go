@@ -110,7 +110,10 @@ type balancingTransport struct {
 	discovery      DiscoveryI
 }
 
-func newBalancingTransport(quarantine *quarantineTracker, discovery DiscoveryI) *balancingTransport {
+func newBalancingTransport(quarantine *quarantineTracker, discovery DiscoveryI, maxConnsPerHost int) *balancingTransport {
+	if maxConnsPerHost <= 0 {
+		maxConnsPerHost = localConstant.DefaultMaxConnsPerHost
+	}
 	dialer := &net.Dialer{
 		Timeout:   localConstant.DefaultDialTimeout * time.Millisecond,
 		KeepAlive: 30 * time.Second,
@@ -133,8 +136,8 @@ func newBalancingTransport(quarantine *quarantineTracker, discovery DiscoveryI) 
 		Protocols:           &pHTTP1,
 		DialContext:         dialCtx,
 		TLSHandshakeTimeout: tlsTimeout,
-		MaxConnsPerHost:     localConstant.DefaultMaxConnsPerHost,
-		MaxIdleConnsPerHost: localConstant.DefaultMaxIdleConnsPerHost,
+		MaxConnsPerHost:     maxConnsPerHost,
+		MaxIdleConnsPerHost: maxConnsPerHost,
 		IdleConnTimeout:     90 * time.Second,
 		DisableCompression:  true,
 	}
@@ -145,8 +148,8 @@ func newBalancingTransport(quarantine *quarantineTracker, discovery DiscoveryI) 
 	h2cTr := &http.Transport{
 		Protocols:           &pH2C,
 		DialContext:         dialCtx,
-		MaxConnsPerHost:     localConstant.DefaultMaxConnsPerHost,
-		MaxIdleConnsPerHost: localConstant.DefaultMaxIdleConnsPerHost,
+		MaxConnsPerHost:     maxConnsPerHost,
+		MaxIdleConnsPerHost: maxConnsPerHost,
 		IdleConnTimeout:     90 * time.Second,
 		DisableCompression:  true,
 		HTTP2: &http.HTTP2Config{
@@ -163,8 +166,8 @@ func newBalancingTransport(quarantine *quarantineTracker, discovery DiscoveryI) 
 		DialContext:         dialCtx,
 		TLSHandshakeTimeout: tlsTimeout,
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
-		MaxConnsPerHost:     localConstant.DefaultMaxConnsPerHost,
-		MaxIdleConnsPerHost: localConstant.DefaultMaxIdleConnsPerHost,
+		MaxConnsPerHost:     maxConnsPerHost,
+		MaxIdleConnsPerHost: maxConnsPerHost,
 		IdleConnTimeout:     90 * time.Second,
 		DisableCompression:  true,
 		HTTP2: &http.HTTP2Config{
@@ -282,7 +285,8 @@ func (t *balancingTransport) RoundTrip(req *http.Request) (*http.Response, error
 			if fb != nil {
 				fb.allowClose.Store(true)
 			}
-			if res.Body != nil {
+			// Для 101 Switching Protocols (WebSocket / HTTP Upgrade) ReverseProxy требует io.ReadWriteCloser в res.Body.
+			if res.Body != nil && res.StatusCode != http.StatusSwitchingProtocols {
 				res.Body = &trackingBody{
 					rc:   res.Body,
 					res:  res,

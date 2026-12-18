@@ -209,7 +209,10 @@ func TestZeroDowntime_ContinuousHTTPAndGRPCLoadUnderChaos(t *testing.T) {
 
 	makeHTTPServer := func(podName string) *http.Server {
 		return &http.Server{
-			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Body != nil {
+					_, _ = io.Copy(io.Discard, r.Body)
+				}
 				time.Sleep(2 * time.Millisecond)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusOK)
@@ -418,11 +421,20 @@ func TestZeroDowntime_ContinuousHTTPAndGRPCLoadUnderChaos(t *testing.T) {
 	grpcUsrClient := spine_v1.NewUsrServiceClient(grpcConn)
 
 	var loadGroup errgroup.Group
-	// 6 параллельных HTTP воркеров
-	for range 6 {
+	// 6 параллельных HTTP воркеров (чередуют GET и неидемпотентный потоковый POST без GetBody, как ruto-gateway)
+	postPayload := []byte(`{"order_id":42,"action":"confirm"}`)
+	for workerIdx := range 6 {
+		wIdx := workerIdx
 		loadGroup.Go(func() error {
+			var seq int
 			for loadCtx.Err() == nil {
-				req, _ := http.NewRequest(http.MethodGet, "http://"+lbEndpoint+"/api/orders", nil)
+				seq++
+				var req *http.Request
+				if (wIdx+seq)%2 == 0 {
+					req, _ = http.NewRequest(http.MethodPost, "http://"+lbEndpoint+"/api/orders", io.NopCloser(&pureStreamReader{data: postPayload}))
+				} else {
+					req, _ = http.NewRequest(http.MethodGet, "http://"+lbEndpoint+"/api/orders", nil)
+				}
 				req.Host = "order.spine.dev.local"
 				resp, dErr := httpClient.Do(req)
 				if dErr != nil {

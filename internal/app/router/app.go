@@ -76,6 +76,7 @@ func (a *App) Init() {
 			MaxConnectionAge:  configRouter.Conf.MaxConnectionAge,
 			ShutdownTimeout:   configRouter.Conf.ShutdownTimeout,
 			QuarantineTTL:     configRouter.Conf.QuarantineTTL,
+			MaxConnsPerHost:   configRouter.Conf.MaxConnsPerHost,
 		}, disc, reg)
 		appCommon.ErrCheck(err, "routerSvc.New")
 	}

@@ -29,6 +29,7 @@ var Conf = struct {
 	ShutdownTimeout  time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"30s"`
 	MaxConnectionAge time.Duration `env:"MAX_CONNECTION_AGE" envDefault:"3m"`
 	QuarantineTTL    time.Duration `env:"QUARANTINE_TTL" envDefault:"12s"`
+	MaxConnsPerHost  int           `env:"MAX_CONNS_PER_HOST" envDefault:"200"`
 
 	// auto | incluster | kubeconfig | disabled
 	K8sMode    string `env:"K8S_MODE" envDefault:"auto"`

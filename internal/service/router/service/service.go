@@ -30,6 +30,7 @@ type Config struct {
 	MaxConnectionAge  time.Duration
 	ShutdownTimeout   time.Duration
 	QuarantineTTL     time.Duration
+	MaxConnsPerHost   int
 }
 
 type Service struct {
@@ -78,7 +79,7 @@ func New(cfg Config, discovery DiscoveryI, reg prometheus.Registerer) (*Service,
 	routerID, hostName, podIP := detectHostnameAndIP(cfg.RouterId, cfg.PodIp)
 
 	quarantine := newQuarantineTracker(cfg.QuarantineTTL)
-	transport := newBalancingTransport(quarantine, discovery)
+	transport := newBalancingTransport(quarantine, discovery, cfg.MaxConnsPerHost)
 	m := newRouterMetrics(reg)
 
 	syncCtx, syncCancel := context.WithCancel(context.Background())

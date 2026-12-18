@@ -59,11 +59,19 @@ func (l *chanListener) Addr() net.Addr {
 	return l.addr
 }
 
+type epochCtxKey struct{}
+
 type serverEpoch struct {
 	id        uint64
 	srv       *http.Server
 	lis       *chanListener
 	expiresAt time.Time
+	retiring  atomic.Bool
+}
+
+func isRetiringEpoch(ctx context.Context) bool {
+	ep, _ := ctx.Value(epochCtxKey{}).(*serverEpoch)
+	return ep != nil && ep.retiring.Load()
 }
 
 // managedServer принимает как HTTP/1.1, так и Unencrypted HTTP/2 (h2c) на одном TCP-порту
@@ -135,14 +143,17 @@ func (m *managedServer) AcceptedConnections() uint64 {
 	return m.acceptedConns.Load()
 }
 
-func (m *managedServer) buildHTTPServer() *http.Server {
+func (m *managedServer) buildHTTPServer(ep *serverEpoch) *http.Server {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
 
+	baseCtx := context.WithValue(context.Background(), epochCtxKey{}, ep)
+
 	return &http.Server{
 		Handler:           m.handler,
 		Protocols:         &protocols,
+		BaseContext:       func(_ net.Listener) context.Context { return baseCtx },
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    512 * 1024,
@@ -168,7 +179,6 @@ func (m *managedServer) spawnEpochLocked() *serverEpoch {
 	m.nextID++
 	id := m.nextID
 	cl := newChanListener(m.tcpLis.Addr())
-	srv := m.buildHTTPServer()
 
 	var exp time.Time
 	if m.maxConnectionAge > 0 {
@@ -177,10 +187,11 @@ func (m *managedServer) spawnEpochLocked() *serverEpoch {
 
 	ep := &serverEpoch{
 		id:        id,
-		srv:       srv,
 		lis:       cl,
 		expiresAt: exp,
 	}
+	srv := m.buildHTTPServer(ep)
+	ep.srv = srv
 	m.epochs[id] = ep
 
 	m.wg.Go(func() {
@@ -270,7 +281,20 @@ func (m *managedServer) rotationLoop() {
 }
 
 func (m *managedServer) retireEpochAsync(ep *serverEpoch) {
+	ep.retiring.Store(true)
 	m.wg.Go(func() {
+		// Даём HTTP/1.1 keep-alive клиентам мягко закрыть соединения через заголовок Connection: close
+		// (или по их собственному IdleConnTimeout) до принудительного закрытия idle-сокетов в srv.Shutdown.
+		if grace := min(m.maxConnectionAge/2, 6*time.Second); grace > 0 {
+			timer := time.NewTimer(grace)
+			select {
+			case <-timer.C:
+			case <-m.stopCh:
+				timer.Stop()
+				return
+			}
+		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), m.shutdownTimeout)
 		defer cancel()
 
