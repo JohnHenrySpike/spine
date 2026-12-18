@@ -1877,6 +1877,7 @@ onUnmounted(() => {
                   :stroke-width="lnk.strokeW"
                   :stroke-opacity="isLinkSelected(lnk) ? 0.92 : 0.46"
                   stroke-linecap="round"
+                  class="dag-edge-line"
                 />
 
                 <!-- Бегущие импульсы живого трафика -->
@@ -1898,6 +1899,7 @@ onUnmounted(() => {
                   :cy="lnk.targetDotY"
                   :r="isLinkSelected(lnk) ? 4.2 : 3.2"
                   :fill="lnk.color"
+                  class="dag-edge-dot"
                 />
 
                 <!-- Чистая капсула с метрикой на дуге -->
@@ -1963,6 +1965,11 @@ onUnmounted(() => {
                   :width="NODE_W"
                   :height="NODE_H"
                   rx="11"
+                  :class="[
+                    'dag-node-card',
+                    selectedNode === node.name ? 'is-selected' : '',
+                    node.critical ? 'is-critical' : '',
+                  ]"
                   :fill="
                     selectedNode === node.name
                       ? 'url(#spineNodeSelectedFill)'
@@ -2066,33 +2073,35 @@ onUnmounted(() => {
           </svg>
 
           <!-- Плавающий тултип -->
-          <div
-            v-if="tooltip.visible"
-            class="graph-tooltip"
-            :style="{ left: `${tooltip.x}px`, top: `${tooltip.y}px` }"
-          >
-            <div class="graph-tooltip-head">
-              <div>
-                <div class="mono" style="font-weight: 650; color: #fff">{{ tooltip.title }}</div>
-                <div
-                  v-if="tooltip.subtitle"
-                  style="font-size: 11.5px; color: var(--text-muted); margin-top: 1px"
-                >
-                  {{ tooltip.subtitle }}
+          <Transition name="tooltip-fade">
+            <div
+              v-if="tooltip.visible"
+              class="graph-tooltip"
+              :style="{ left: `${tooltip.x}px`, top: `${tooltip.y}px` }"
+            >
+              <div class="graph-tooltip-head">
+                <div>
+                  <div class="mono" style="font-weight: 650; color: #fff">{{ tooltip.title }}</div>
+                  <div
+                    v-if="tooltip.subtitle"
+                    style="font-size: 11.5px; color: var(--text-muted); margin-top: 1px"
+                  >
+                    {{ tooltip.subtitle }}
+                  </div>
+                </div>
+                <span class="badge badge-blue mono">{{ tooltip.protocol }}</span>
+              </div>
+              <div class="graph-tooltip-rows">
+                <div v-for="(ln, idx) in tooltip.lines" :key="idx" class="graph-tooltip-row">
+                  <span>{{ ln.label }}</span>
+                  <span class="mono" :style="{ color: ln.tone || 'var(--text)' }">
+                    {{ ln.value }}
+                  </span>
                 </div>
               </div>
-              <span class="badge badge-blue mono">{{ tooltip.protocol }}</span>
+              <div class="graph-tooltip-hint">{{ tooltip.hint }}</div>
             </div>
-            <div class="graph-tooltip-rows">
-              <div v-for="(ln, idx) in tooltip.lines" :key="idx" class="graph-tooltip-row">
-                <span>{{ ln.label }}</span>
-                <span class="mono" :style="{ color: ln.tone || 'var(--text)' }">
-                  {{ ln.value }}
-                </span>
-              </div>
-            </div>
-            <div class="graph-tooltip-hint">{{ tooltip.hint }}</div>
-          </div>
+          </Transition>
 
           <!-- Нижняя строка легенды -->
           <div class="graph-footer-bar">
@@ -2650,7 +2659,8 @@ onUnmounted(() => {
         </div>
 
         <!-- Таблица конкретных методов / эндпоинтов -->
-        <div v-if="inspectorTab === 'methods'" class="table-wrap">
+        <Transition name="fade-fast" mode="out-in">
+        <div v-if="inspectorTab === 'methods'" key="methods" class="table-wrap">
           <div v-if="filteredSortedMethods.length === 0" class="empty-state">
             Методы по заданному фильтру не найдены
           </div>
@@ -2767,7 +2777,7 @@ onUnmounted(() => {
         </div>
 
         <!-- Сводная таблица связей caller -> target -->
-        <div v-else class="table-wrap">
+        <div v-else key="edges" class="table-wrap">
           <div v-if="filteredEdges.length === 0" class="empty-state">Связи не найдены</div>
           <table v-else class="data-table">
             <thead>
@@ -2817,6 +2827,7 @@ onUnmounted(() => {
             </tbody>
           </table>
         </div>
+        </Transition>
       </div>
     </template>
   </div>
@@ -2845,12 +2856,17 @@ onUnmounted(() => {
   cursor: pointer;
   white-space: nowrap;
   transition:
-    background 0.13s,
-    color 0.13s;
+    background 0.14s ease,
+    color 0.14s ease,
+    transform 0.1s ease;
 }
 
 .seg-btn:hover {
   color: var(--text);
+}
+
+.seg-btn:active {
+  transform: scale(0.96);
 }
 
 .seg-btn.active {
@@ -2937,6 +2953,26 @@ onUnmounted(() => {
   transition: opacity 0.16s ease;
 }
 
+.dag-edge-line {
+  transition:
+    stroke 0.2s ease,
+    stroke-opacity 0.16s ease;
+}
+
+.dag-edge-dot {
+  transition: fill 0.2s ease;
+}
+
+.dag-node-card {
+  transition:
+    stroke 0.16s ease,
+    stroke-width 0.16s ease;
+}
+
+.dag-node-group:hover .dag-node-card:not(.is-selected):not(.is-critical) {
+  stroke: #4b6591;
+}
+
 @keyframes spineFlowDash {
   to {
     stroke-dashoffset: -52;
@@ -2980,6 +3016,24 @@ onUnmounted(() => {
   padding: 10px 12px;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
   z-index: 25;
+}
+
+.tooltip-fade-enter-active {
+  transition:
+    opacity 0.12s var(--ease-out),
+    transform 0.12s var(--ease-out);
+}
+
+.tooltip-fade-leave-active {
+  transition:
+    opacity 0.08s ease,
+    transform 0.08s ease;
+}
+
+.tooltip-fade-enter-from,
+.tooltip-fade-leave-to {
+  opacity: 0;
+  transform: translateY(3px) scale(0.98);
 }
 
 .graph-tooltip-head {
@@ -3101,13 +3155,17 @@ onUnmounted(() => {
   padding: 8px 10px;
   cursor: pointer;
   transition:
-    border-color 0.14s,
-    background 0.14s;
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    transform 0.16s var(--ease-out),
+    box-shadow 0.16s var(--ease-out);
 }
 
 .top-row:hover {
   border-color: #455c85;
   background: #101726;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
 }
 
 .top-row.active {

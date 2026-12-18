@@ -32,6 +32,8 @@ const showModal = ref(false)
 const editingId = ref<number | null>(null)
 const saving = ref(false)
 const formError = ref('')
+const copiedVal = ref('')
+let copiedTimer: ReturnType<typeof setTimeout> | null = null
 
 // Kubernetes discovery state
 const k8sLoading = ref(false)
@@ -246,6 +248,11 @@ async function removeService(item: SvcMain) {
 }
 
 async function copyText(val: string) {
+  copiedVal.value = val
+  if (copiedTimer) clearTimeout(copiedTimer)
+  copiedTimer = setTimeout(() => {
+    copiedVal.value = ''
+  }, 1200)
   try {
     await navigator.clipboard.writeText(val)
     emit('toast', `Скопировано: ${val}`)
@@ -268,6 +275,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('keydown', onKeyDown)
   if (searchTimer) clearTimeout(searchTimer)
+  if (copiedTimer) clearTimeout(copiedTimer)
 })
 </script>
 
@@ -382,21 +390,35 @@ onUnmounted(() => {
                 <button
                   v-if="svc.http_port > 0"
                   type="button"
-                  class="copy-pill mono"
+                  :class="[
+                    'copy-pill mono',
+                    copiedVal === `http://${svc.alias}.${spineDomain}` ? 'copied' : '',
+                  ]"
                   title="Нажмите, чтобы скопировать HTTP URL для kusec"
                   @click="copyText(`http://${svc.alias}.${spineDomain}`)"
                 >
-                  <span class="copy-tag">HTTP</span>
+                  <span class="copy-tag">
+                    {{
+                      copiedVal === `http://${svc.alias}.${spineDomain}` ? '✓ HTTP' : 'HTTP'
+                    }}
+                  </span>
                   <span>http://{{ svc.alias }}.{{ spineDomain }}</span>
                 </button>
                 <button
                   v-if="svc.grpc_port > 0"
                   type="button"
-                  class="copy-pill mono"
+                  :class="[
+                    'copy-pill mono',
+                    copiedVal === `${svc.alias}.${spineDomain}:5050` ? 'copied' : '',
+                  ]"
                   title="Нажмите, чтобы скопировать gRPC адрес для kusec"
                   @click="copyText(`${svc.alias}.${spineDomain}:5050`)"
                 >
-                  <span class="copy-tag">gRPC</span>
+                  <span class="copy-tag">
+                    {{
+                      copiedVal === `${svc.alias}.${spineDomain}:5050` ? '✓ gRPC' : 'gRPC'
+                    }}
+                  </span>
                   <span>{{ svc.alias }}.{{ spineDomain }}:5050</span>
                 </button>
                 <span v-if="svc.http_port <= 0 && svc.grpc_port <= 0" style="color: var(--text-dim)">
@@ -412,6 +434,7 @@ onUnmounted(() => {
                   :title="isAdmin ? 'Нажмите, чтобы переключить статус маршрута' : undefined"
                   @click="toggleEnabled(svc)"
                 >
+                  <span :class="['status-dot', svc.enabled ? 'pulse' : '']"></span>
                   {{ svc.enabled ? 'Активен' : 'Отключён' }}
                 </button>
               </td>
@@ -428,37 +451,43 @@ onUnmounted(() => {
     </div>
 
     <!-- Модальное окно создания/редактирования -->
-    <div v-if="showModal" class="modal-backdrop" @mousedown.self="!saving && (showModal = false)">
-      <div class="modal">
-        <h2 class="modal-title">
-          {{ editingId ? `Редактирование сервиса ${form.alias}` : 'Регистрация сервиса в Spine' }}
-        </h2>
+    <Transition name="modal">
+      <div v-if="showModal" class="modal-backdrop" @mousedown.self="!saving && (showModal = false)">
+        <div class="modal">
+          <h2 class="modal-title">
+            {{ editingId ? `Редактирование сервиса ${form.alias}` : 'Регистрация сервиса в Spine' }}
+          </h2>
 
-        <div class="toolbar-group" style="margin-bottom: 16px">
-          <button
-            type="button"
-            :class="['btn', form.kind === 'k8s' ? 'btn-primary' : '']"
-            @click="
-              form.kind = 'k8s';
-              if (k8sItems.length === 0) loadK8sServices()
-            "
-          >
-            Kubernetes Service
-          </button>
-          <button
-            type="button"
-            :class="['btn', form.kind === 'external' ? 'btn-primary' : '']"
-            @click="form.kind = 'external'"
-          >
-            Внешний хост (вне кластера)
-          </button>
-        </div>
+          <div class="toolbar-group" style="margin-bottom: 16px">
+            <button
+              type="button"
+              :class="['btn', form.kind === 'k8s' ? 'btn-primary' : '']"
+              @click="
+                form.kind = 'k8s';
+                if (k8sItems.length === 0) loadK8sServices()
+              "
+            >
+              Kubernetes Service
+            </button>
+            <button
+              type="button"
+              :class="['btn', form.kind === 'external' ? 'btn-primary' : '']"
+              @click="form.kind = 'external'"
+            >
+              Внешний хост (вне кластера)
+            </button>
+          </div>
 
-        <!-- Выбор из живого списка k8s Services -->
-        <div
-          v-if="form.kind === 'k8s' && !editingId"
-          style="margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--border)"
-        >
+          <!-- Выбор из живого списка k8s Services -->
+          <Transition name="fade-slide">
+            <div
+              v-if="form.kind === 'k8s' && !editingId"
+              style="
+                margin-bottom: 16px;
+                padding-bottom: 14px;
+                border-bottom: 1px solid var(--border);
+              "
+            >
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px">
             <span style="font-size: 12.5px; color: var(--text-muted); font-weight: 500">
               Быстрый выбор из кластера Kubernetes
@@ -532,9 +561,10 @@ onUnmounted(() => {
               </div>
             </div>
           </template>
-        </div>
+            </div>
+          </Transition>
 
-        <div v-if="formError" class="alert-error">{{ formError }}</div>
+          <div v-if="formError" class="alert-error">{{ formError }}</div>
 
         <form @submit.prevent="saveForm">
           <div class="form-grid">
@@ -635,7 +665,8 @@ onUnmounted(() => {
             </button>
           </div>
         </form>
+        </div>
       </div>
-    </div>
+    </Transition>
   </div>
 </template>

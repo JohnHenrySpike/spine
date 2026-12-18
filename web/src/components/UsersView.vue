@@ -265,11 +265,12 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div
-      v-if="showUserModal"
-      class="modal-backdrop"
-      @mousedown.self="!uSaving && (showUserModal = false)"
-    >
+    <Transition name="modal">
+      <div
+        v-if="showUserModal"
+        class="modal-backdrop"
+        @mousedown.self="!uSaving && (showUserModal = false)"
+      >
       <div class="modal" style="max-width: 480px">
         <h2 class="modal-title">
           {{ editingUser ? `Пользователь ${editingUser.username}` : 'Новый пользователь' }}
@@ -344,7 +345,7 @@ onUnmounted(() => {
               </div>
               <button
                 type="button"
-                class="btn"
+                class="btn dice-btn"
                 style="white-space: nowrap"
                 :disabled="uSaving"
                 @click="fillGeneratedPassword"
@@ -393,24 +394,27 @@ onUnmounted(() => {
           </div>
         </form>
       </div>
-    </div>
+      </div>
+    </Transition>
 
-    <div
-      v-if="fallbackCredentials"
-      class="modal-backdrop"
-      @mousedown.self="fallbackCredentials = ''"
-    >
-      <div class="modal" style="max-width: 440px">
-        <h2 class="modal-title">Скопируйте данные для входа вручную</h2>
-        <pre class="mono credentials-pre">{{ fallbackCredentials }}</pre>
-        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px">
-          <button type="button" class="btn" @click="copyFallbackCredentials">Копировать</button>
-          <button type="button" class="btn btn-primary" @click="fallbackCredentials = ''">
-            Готово
-          </button>
+    <Transition name="modal">
+      <div
+        v-if="fallbackCredentials"
+        class="modal-backdrop"
+        @mousedown.self="fallbackCredentials = ''"
+      >
+        <div class="modal" style="max-width: 440px">
+          <h2 class="modal-title">Скопируйте данные для входа вручную</h2>
+          <pre class="mono credentials-pre">{{ fallbackCredentials }}</pre>
+          <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px">
+            <button type="button" class="btn" @click="copyFallbackCredentials">Копировать</button>
+            <button type="button" class="btn btn-primary" @click="fallbackCredentials = ''">
+              Готово
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </Transition>
   </div>
 </template>
 
@@ -454,6 +458,18 @@ onUnmounted(() => {
 .password-toggle:hover {
   color: var(--text);
   background: var(--bg-hover);
+}
+
+.dice-btn svg {
+  transition: transform 0.24s var(--ease-out);
+}
+
+.dice-btn:hover:not(:disabled) svg {
+  transform: rotate(15deg);
+}
+
+.dice-btn:active:not(:disabled) svg {
+  transform: rotate(105deg);
 }
 
 .credentials-pre {

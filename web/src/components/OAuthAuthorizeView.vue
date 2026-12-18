@@ -86,61 +86,66 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div v-if="loading || redirecting" class="empty-state" style="padding: 28px 0">
-        <div v-if="redirecting">
-          Перенаправление обратно на <code class="mono">{{ info?.redirect_host }}</code>…
-        </div>
-        <div v-else>Проверка параметров подключения…</div>
-      </div>
-
-      <template v-else-if="info">
-        <p style="margin: 0 0 14px; font-size: 14.5px; line-height: 1.5">
-          Приложение <strong>{{ info.client_name }}</strong> запрашивает доступ к MCP-серверу
-          <strong>Spine</strong> от имени администратора
-          <code class="mono">{{ props.currentUser.username }}</code>.
-        </p>
-
-        <div
-          style="
-            border: 1px solid var(--border);
-            background: var(--bg);
-            border-radius: var(--radius-sm);
-            padding: 12px 14px;
-            margin-bottom: 14px;
-            font-size: 13px;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-          "
-        >
-          <div>• Просмотр сервисов, Kubernetes discovery, статуса роутеров и метрик трафика.</div>
-          <div>• Регистрация, обновление и удаление маршрутов с публикацией Snapshot.</div>
+      <Transition name="fade-fast" mode="out-in">
+        <div v-if="loading || redirecting" class="empty-state" style="padding: 28px 0">
+          <span class="boot-loader">
+            <span class="spinner"></span>
+            <span v-if="redirecting">
+              Перенаправление обратно на <code class="mono">{{ info?.redirect_host }}</code>…
+            </span>
+            <span v-else>Проверка параметров подключения…</span>
+          </span>
         </div>
 
-        <p style="margin: 0 0 18px; font-size: 12.5px; color: var(--text-muted); line-height: 1.5">
-          После подтверждения браузер вернётся на <code class="mono">{{ info.redirect_host }}</code>.
-          Отключить приложение можно в любой момент в разделе «MCP».
-        </p>
+        <div v-else-if="info">
+          <p style="margin: 0 0 14px; font-size: 14.5px; line-height: 1.5">
+            Приложение <strong>{{ info.client_name }}</strong> запрашивает доступ к MCP-серверу
+            <strong>Spine</strong> от имени администратора
+            <code class="mono">{{ props.currentUser.username }}</code>.
+          </p>
 
-        <div style="display: flex; justify-content: flex-end; gap: 10px">
-          <button
-            type="button"
-            class="btn"
-            :disabled="Boolean(deciding)"
-            @click="decide(false)"
+          <div
+            style="
+              border: 1px solid var(--border);
+              background: var(--bg);
+              border-radius: var(--radius-sm);
+              padding: 12px 14px;
+              margin-bottom: 14px;
+              font-size: 13px;
+              display: flex;
+              flex-direction: column;
+              gap: 8px;
+            "
           >
-            {{ deciding === 'deny' ? 'Отклонение…' : 'Отклонить' }}
-          </button>
-          <button
-            type="button"
-            class="btn btn-primary"
-            :disabled="Boolean(deciding)"
-            @click="decide(true)"
-          >
-            {{ deciding === 'allow' ? 'Подключение…' : 'Разрешить' }}
-          </button>
+            <div>• Просмотр сервисов, Kubernetes discovery, статуса роутеров и метрик трафика.</div>
+            <div>• Регистрация, обновление и удаление маршрутов с публикацией Snapshot.</div>
+          </div>
+
+          <p style="margin: 0 0 18px; font-size: 12.5px; color: var(--text-muted); line-height: 1.5">
+            После подтверждения браузер вернётся на <code class="mono">{{ info.redirect_host }}</code>.
+            Отключить приложение можно в любой момент в разделе «MCP».
+          </p>
+
+          <div style="display: flex; justify-content: flex-end; gap: 10px">
+            <button
+              type="button"
+              class="btn"
+              :disabled="Boolean(deciding)"
+              @click="decide(false)"
+            >
+              {{ deciding === 'deny' ? 'Отклонение…' : 'Отклонить' }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="Boolean(deciding)"
+              @click="decide(true)"
+            >
+              {{ deciding === 'allow' ? 'Подключение…' : 'Разрешить' }}
+            </button>
+          </div>
         </div>
-      </template>
+      </Transition>
 
       <div v-if="errorMessage" class="alert-error" style="margin-top: 14px; margin-bottom: 0">
         {{ errorMessage }}

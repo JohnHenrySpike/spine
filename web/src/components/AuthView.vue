@@ -91,63 +91,75 @@ async function handleSubmit() {
         </div>
       </div>
 
-      <div v-if="loading" class="empty-state">Проверка состояния...</div>
-
-      <form v-else @submit.prevent="handleSubmit">
-        <div v-if="canBootstrap" class="alert-info">
-          База пользователей пуста. Создайте первого администратора системы.
+      <Transition name="fade-fast" mode="out-in">
+        <div v-if="loading" class="empty-state">
+          <span class="boot-loader">
+            <span class="spinner"></span>
+            <span>Проверка состояния...</span>
+          </span>
         </div>
 
-        <div v-if="errorMsg" class="alert-error">{{ errorMsg }}</div>
-
-        <div style="display: flex; flex-direction: column; gap: 13px">
-          <div v-if="canBootstrap" class="form-field">
-            <label>Имя администратора</label>
-            <input
-              v-model="name"
-              class="input"
-              type="text"
-              placeholder="Admin"
-              autocomplete="name"
-            />
+        <form v-else @submit.prevent="handleSubmit">
+          <div v-if="canBootstrap" class="alert-info">
+            База пользователей пуста. Создайте первого администратора системы.
           </div>
 
-          <div class="form-field">
-            <label>Логин</label>
-            <input
-              v-model="username"
-              class="input"
-              type="text"
-              required
-              placeholder="admin"
-              autocomplete="username"
-            />
-          </div>
+          <div v-if="errorMsg" class="alert-error">{{ errorMsg }}</div>
 
-          <div class="form-field">
-            <label>Пароль</label>
-            <input
-              v-model="password"
-              class="input"
-              type="password"
-              required
-              minlength="6"
-              placeholder="Минимум 6 символов"
-              autocomplete="current-password"
-            />
-          </div>
+          <div style="display: flex; flex-direction: column; gap: 13px">
+            <div v-if="canBootstrap" class="form-field">
+              <label>Имя администратора</label>
+              <input
+                v-model="name"
+                class="input"
+                type="text"
+                placeholder="Admin"
+                autocomplete="name"
+              />
+            </div>
 
-          <button class="btn btn-primary" type="submit" :disabled="submitting" style="margin-top: 6px">
-            {{
-              submitting
-                ? 'Подождите...'
-                : canBootstrap
-                  ? 'Создать администратора и войти'
-                  : 'Войти в Spine'
-            }}
-          </button>
-        </div>
-      </form>
+            <div class="form-field">
+              <label>Логин</label>
+              <input
+                v-model="username"
+                class="input"
+                type="text"
+                required
+                placeholder="admin"
+                autocomplete="username"
+              />
+            </div>
+
+            <div class="form-field">
+              <label>Пароль</label>
+              <input
+                v-model="password"
+                class="input"
+                type="password"
+                required
+                minlength="6"
+                placeholder="Минимум 6 символов"
+                autocomplete="current-password"
+              />
+            </div>
+
+            <button
+              class="btn btn-primary"
+              type="submit"
+              :disabled="submitting"
+              style="margin-top: 6px"
+            >
+              {{
+                submitting
+                  ? 'Подождите...'
+                  : canBootstrap
+                    ? 'Создать администратора и войти'
+                    : 'Войти в Spine'
+              }}
+            </button>
+          </div>
+        </form>
+      </Transition>
     </div>
   </div>
 </template>

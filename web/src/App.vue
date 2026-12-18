@@ -39,10 +39,12 @@ const profileSaving = ref(false)
 const profileErr = ref('')
 
 const toastMsg = ref('')
+const toastKey = ref(0)
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
 function showToast(msg: string) {
   toastMsg.value = msg
+  toastKey.value++
   if (toastTimer) clearTimeout(toastTimer)
   toastTimer = setTimeout(() => {
     toastMsg.value = ''
@@ -173,184 +175,201 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="bootLoading" class="auth-wrapper">
-    <div style="color: var(--text-muted)">Загрузка Spine Control Plane...</div>
-  </div>
-
-  <AuthView v-else-if="!currentUser" @authenticated="checkSession" />
-
-  <OAuthAuthorizeView
-    v-else-if="currentPage === 'oauth-authorize'"
-    :current-user="currentUser"
-    @go-home="navigate('services')"
-  />
-
-  <div v-else class="app-shell">
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="brand" style="cursor: pointer" @click="navigate('services')">
-          <img src="/mark.svg" alt="" class="brand-logo" />
-          <span>Spine</span>
-        </div>
-
-        <nav class="nav-tabs">
-          <button
-            :class="['nav-tab', currentPage === 'services' ? 'active' : '']"
-            @click="navigate('services')"
-          >
-            Сервисы
-          </button>
-          <button
-            :class="['nav-tab', currentPage === 'topology' ? 'active' : '']"
-            @click="navigate('topology')"
-          >
-            Карта вызовов и метрики
-          </button>
-          <button
-            :class="['nav-tab', currentPage === 'routers' ? 'active' : '']"
-            @click="navigate('routers')"
-          >
-            Роутеры
-          </button>
-          <button
-            :class="['nav-tab', currentPage === 'users' ? 'active' : '']"
-            @click="navigate('users')"
-          >
-            Пользователи
-          </button>
-          <button
-            v-if="currentUser.is_admin"
-            :class="['nav-tab', currentPage === 'mcp' ? 'active' : '']"
-            @click="navigate('mcp')"
-          >
-            MCP
-          </button>
-        </nav>
-      </div>
-
-      <div class="topbar-right">
-        <span class="badge badge-blue mono" title="Текущая версия Snapshot в Control Plane">
-          Snapshot v{{ snapshotVersion }}
-        </span>
-        <span class="mono" style="color: var(--text-muted); font-size: 12px">
-          *.{{ spineDomain }}
-        </span>
-        <span style="color: var(--border-strong)">|</span>
-
-        <div ref="userMenuRef" class="user-menu">
-          <button
-            type="button"
-            :class="['user-menu-btn', userMenuOpen ? 'open' : '']"
-            @click="userMenuOpen = !userMenuOpen"
-          >
-            <span>{{ currentUser.name || currentUser.username }}</span>
-            <span class="user-menu-caret">
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.3"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </span>
-          </button>
-
-          <div v-if="userMenuOpen" class="user-dropdown">
-            <div class="user-dropdown-header">
-              <div style="font-weight: 600; font-size: 13px">
-                {{ currentUser.name || currentUser.username }}
-              </div>
-              <div class="mono" style="color: var(--text-muted); font-size: 11.5px">
-                @{{ currentUser.username }}
-              </div>
-            </div>
-            <button type="button" class="user-dropdown-item" @click="openProfileModal">
-              Мой профиль
-            </button>
-            <button type="button" class="user-dropdown-item danger" @click="logout">
-              Выйти
-            </button>
-          </div>
-        </div>
-      </div>
-    </header>
-
-    <main class="main-container">
-      <ServicesView
-        v-if="currentPage === 'services'"
-        :is-admin="currentUser.is_admin"
-        :default-domain="spineDomain"
-        @toast="showToast"
-        @changed="refreshSnapshotMeta"
-      />
-      <TopologyView v-else-if="currentPage === 'topology'" />
-      <RoutersView v-else-if="currentPage === 'routers'" />
-      <UsersView
-        v-else-if="currentPage === 'users'"
-        :current-user="currentUser"
-        @toast="showToast"
-        @profile-updated="refreshProfile"
-      />
-      <McpView
-        v-else-if="currentPage === 'mcp'"
-        :current-user="currentUser"
-        @toast="showToast"
-      />
-    </main>
-
-    <div
-      v-if="showProfileModal"
-      class="modal-backdrop"
-      @mousedown.self="!profileSaving && (showProfileModal = false)"
-    >
-      <div class="modal" style="max-width: 460px">
-        <h2 class="modal-title">
-          Мой профиль (<code class="mono">{{ currentUser.username }}</code>)
-        </h2>
-        <div v-if="profileErr" class="alert-error">{{ profileErr }}</div>
-        <form
-          style="display: flex; flex-direction: column; gap: 13px"
-          @submit.prevent="saveProfile"
-        >
-          <div class="form-field">
-            <label>Отображаемое имя</label>
-            <input v-model="profileName" class="input" type="text" />
-          </div>
-          <div class="form-field">
-            <label>Текущий пароль (для смены)</label>
-            <input
-              v-model="currentPassword"
-              class="input"
-              type="password"
-              :required="Boolean(newPassword)"
-              autocomplete="current-password"
-            />
-          </div>
-          <div class="form-field">
-            <label>Новый пароль (мин. 6 символов)</label>
-            <input
-              v-model="newPassword"
-              class="input"
-              type="password"
-              minlength="6"
-              autocomplete="new-password"
-            />
-          </div>
-          <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px">
-            <button type="button" class="btn" @click="showProfileModal = false">Отмена</button>
-            <button type="submit" class="btn btn-primary" :disabled="profileSaving">
-              Сохранить
-            </button>
-          </div>
-        </form>
+  <Transition name="fade-fast" mode="out-in">
+    <div v-if="bootLoading" class="auth-wrapper">
+      <div class="boot-loader">
+        <span class="spinner"></span>
+        <span>Загрузка Spine Control Plane...</span>
       </div>
     </div>
 
-    <div v-if="toastMsg" class="toast">{{ toastMsg }}</div>
-  </div>
+    <AuthView v-else-if="!currentUser" @authenticated="checkSession" />
+
+    <OAuthAuthorizeView
+      v-else-if="currentPage === 'oauth-authorize'"
+      :current-user="currentUser"
+      @go-home="navigate('services')"
+    />
+
+    <div v-else class="app-shell">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="brand" style="cursor: pointer" @click="navigate('services')">
+            <img src="/mark.svg" alt="" class="brand-logo" />
+            <span>Spine</span>
+          </div>
+
+          <nav class="nav-tabs">
+            <button
+              :class="['nav-tab', currentPage === 'services' ? 'active' : '']"
+              @click="navigate('services')"
+            >
+              Сервисы
+            </button>
+            <button
+              :class="['nav-tab', currentPage === 'topology' ? 'active' : '']"
+              @click="navigate('topology')"
+            >
+              Карта вызовов и метрики
+            </button>
+            <button
+              :class="['nav-tab', currentPage === 'routers' ? 'active' : '']"
+              @click="navigate('routers')"
+            >
+              Роутеры
+            </button>
+            <button
+              :class="['nav-tab', currentPage === 'users' ? 'active' : '']"
+              @click="navigate('users')"
+            >
+              Пользователи
+            </button>
+            <button
+              v-if="currentUser.is_admin"
+              :class="['nav-tab', currentPage === 'mcp' ? 'active' : '']"
+              @click="navigate('mcp')"
+            >
+              MCP
+            </button>
+          </nav>
+        </div>
+
+        <div class="topbar-right">
+          <span
+            :key="snapshotVersion"
+            class="badge badge-blue mono snapshot-badge"
+            title="Текущая версия Snapshot в Control Plane"
+          >
+            Snapshot v{{ snapshotVersion }}
+          </span>
+          <span class="mono" style="color: var(--text-muted); font-size: 12px">
+            *.{{ spineDomain }}
+          </span>
+          <span style="color: var(--border-strong)">|</span>
+
+          <div ref="userMenuRef" class="user-menu">
+            <button
+              type="button"
+              :class="['user-menu-btn', userMenuOpen ? 'open' : '']"
+              @click="userMenuOpen = !userMenuOpen"
+            >
+              <span>{{ currentUser.name || currentUser.username }}</span>
+              <span class="user-menu-caret">
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </span>
+            </button>
+
+            <Transition name="dropdown">
+              <div v-if="userMenuOpen" class="user-dropdown">
+                <div class="user-dropdown-header">
+                  <div style="font-weight: 600; font-size: 13px">
+                    {{ currentUser.name || currentUser.username }}
+                  </div>
+                  <div class="mono" style="color: var(--text-muted); font-size: 11.5px">
+                    @{{ currentUser.username }}
+                  </div>
+                </div>
+                <button type="button" class="user-dropdown-item" @click="openProfileModal">
+                  Мой профиль
+                </button>
+                <button type="button" class="user-dropdown-item danger" @click="logout">
+                  Выйти
+                </button>
+              </div>
+            </Transition>
+          </div>
+        </div>
+      </header>
+
+      <main class="main-container">
+        <Transition name="page" mode="out-in">
+          <ServicesView
+            v-if="currentPage === 'services'"
+            :is-admin="currentUser.is_admin"
+            :default-domain="spineDomain"
+            @toast="showToast"
+            @changed="refreshSnapshotMeta"
+          />
+          <TopologyView v-else-if="currentPage === 'topology'" />
+          <RoutersView v-else-if="currentPage === 'routers'" />
+          <UsersView
+            v-else-if="currentPage === 'users'"
+            :current-user="currentUser"
+            @toast="showToast"
+            @profile-updated="refreshProfile"
+          />
+          <McpView
+            v-else-if="currentPage === 'mcp'"
+            :current-user="currentUser"
+            @toast="showToast"
+          />
+        </Transition>
+      </main>
+
+      <Transition name="modal">
+        <div
+          v-if="showProfileModal"
+          class="modal-backdrop"
+          @mousedown.self="!profileSaving && (showProfileModal = false)"
+        >
+          <div class="modal" style="max-width: 460px">
+            <h2 class="modal-title">
+              Мой профиль (<code class="mono">{{ currentUser.username }}</code>)
+            </h2>
+            <div v-if="profileErr" class="alert-error">{{ profileErr }}</div>
+            <form
+              style="display: flex; flex-direction: column; gap: 13px"
+              @submit.prevent="saveProfile"
+            >
+              <div class="form-field">
+                <label>Отображаемое имя</label>
+                <input v-model="profileName" class="input" type="text" />
+              </div>
+              <div class="form-field">
+                <label>Текущий пароль (для смены)</label>
+                <input
+                  v-model="currentPassword"
+                  class="input"
+                  type="password"
+                  :required="Boolean(newPassword)"
+                  autocomplete="current-password"
+                />
+              </div>
+              <div class="form-field">
+                <label>Новый пароль (мин. 6 символов)</label>
+                <input
+                  v-model="newPassword"
+                  class="input"
+                  type="password"
+                  minlength="6"
+                  autocomplete="new-password"
+                />
+              </div>
+              <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px">
+                <button type="button" class="btn" @click="showProfileModal = false">Отмена</button>
+                <button type="submit" class="btn btn-primary" :disabled="profileSaving">
+                  Сохранить
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </Transition>
+
+      <Transition name="toast" mode="out-in">
+        <div v-if="toastMsg" :key="toastKey" class="toast">{{ toastMsg }}</div>
+      </Transition>
+    </div>
+  </Transition>
 </template>

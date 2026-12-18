@@ -111,6 +111,7 @@ onUnmounted(() => {
               </td>
               <td>
                 <span :class="['badge', r.status === 'online' ? 'badge-green' : 'badge-amber']">
+                  <span :class="['status-dot', r.status === 'online' ? 'pulse' : '']"></span>
                   {{ r.status === 'online' ? 'Online' : 'Stale' }}
                 </span>
               </td>

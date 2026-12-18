@@ -181,24 +181,26 @@ onMounted(() => {
 
         <div v-if="keyErr" class="alert-error">{{ keyErr }}</div>
 
-        <div v-if="createdSecretKey" class="alert-info" style="margin-bottom: 14px">
-          <div style="font-weight: 600; margin-bottom: 6px">
-            Сохраните ключ — он показывается только один раз:
+        <Transition name="fade-slide">
+          <div v-if="createdSecretKey" class="alert-info" style="margin-bottom: 14px">
+            <div style="font-weight: 600; margin-bottom: 6px">
+              Сохраните ключ — он показывается только один раз:
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+              <code class="mono" style="word-break: break-all; color: #fff">
+                {{ createdSecretKey }}
+              </code>
+              <button
+                type="button"
+                class="btn btn-sm btn-primary"
+                @click="copyText(createdSecretKey, 'API-ключ')"
+              >
+                Копировать
+              </button>
+              <button type="button" class="btn btn-sm" @click="createdSecretKey = ''">Скрыть</button>
+            </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-            <code class="mono" style="word-break: break-all; color: #fff">
-              {{ createdSecretKey }}
-            </code>
-            <button
-              type="button"
-              class="btn btn-sm btn-primary"
-              @click="copyText(createdSecretKey, 'API-ключ')"
-            >
-              Копировать
-            </button>
-            <button type="button" class="btn btn-sm" @click="createdSecretKey = ''">Скрыть</button>
-          </div>
-        </div>
+        </Transition>
 
         <form
           style="display: flex; gap: 10px; align-items: center; margin-bottom: 14px; flex-wrap: wrap"
